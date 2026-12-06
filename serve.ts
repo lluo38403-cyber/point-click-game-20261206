@@ -1,7 +1,12 @@
-// A tiny static server for game/ (Node 22, standard library only), so the game can be
-// played locally without a build step: `node serve.ts`, then open http://localhost:8080.
-// It serves only files under game/, sends the MIME types a browser game needs, and
-// otherwise does nothing clever. This is a development convenience, not a web server.
+// A tiny static server for game/ (Node 22+, standard library only), so the game
+// can be played locally without a build step:
+//
+//   node serve.ts            # then open http://localhost:8080
+//   node serve.ts --port 9000
+//
+// It serves only files under game/, sends the MIME types a browser game needs,
+// and otherwise does nothing clever. This is a development convenience, not a
+// web server.
 
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -9,10 +14,19 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const args = process.argv.slice(2);
-const portIndex = args.indexOf('--port');
-const requested = portIndex === -1 ? 8080 : Number(args[portIndex + 1]);
-const port = Number.isInteger(requested) && requested > 0 && requested < 65536 ? requested : 8080;
+
+function pickPort(argv) {
+  const at = argv.indexOf('--port');
+  const n = at === -1 ? 8080 : Number(argv[at + 1]);
+  return Number.isInteger(n) && n > 0 && n < 65536 ? n : 8080;
+}
+
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  console.log('usage: node serve.ts [--port N]   (default port 8080, serves game/)');
+  process.exit(0);
+}
+
+const port = pickPort(process.argv.slice(2));
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -37,6 +51,7 @@ createServer((request, response) => {
     return;
   }
   if (pathname.endsWith('/')) pathname += 'index.html';
+  // Resolve inside game/ only — a path that climbs out is refused, not served.
   const file = resolve(join(root, normalize(pathname)));
   if (file !== root && !file.startsWith(root + sep)) {
     response.writeHead(403).end('forbidden');
@@ -49,6 +64,16 @@ createServer((request, response) => {
     size = stats.size;
   } catch {
     response.writeHead(404).end('not found');
+    return;
+  }
+  // HEAD asks for headers only: answer with the same headers, no body.
+  if (request.method === 'HEAD') {
+    response.writeHead(200, {
+      'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'content-length': size,
+      'cache-control': 'no-store',
+    });
+    response.end();
     return;
   }
   response.writeHead(200, {

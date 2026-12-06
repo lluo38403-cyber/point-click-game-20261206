@@ -1,10 +1,10 @@
-// The Last Lantern — the hand-in program (Node 22, standard library only).
+// The Last Lantern — the hand-in program (Node 22+, standard library only).
 //
-// It copies this repository's game/ and screenshots/ into the output directory and
-// writes dossier.json there with buildDossier from vendor/makefun-game.ts, the kit's
-// library, copied unchanged. The grader runs this program twice in a sandbox with no
-// network, and both runs must write the same bytes — so nothing here reads the clock,
-// the network, or anything outside this directory.
+// It copies this repository's game/ and screenshots/ into the output directory
+// and writes dossier.json there with buildDossier from vendor/makefun-game.ts,
+// the kit's library, copied unchanged. The grader runs this program twice in a
+// sandbox with no network, and both runs must write the same bytes — so nothing
+// here reads the clock, the network, or anything outside this directory.
 //
 // Run it locally the same way:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
@@ -34,22 +34,21 @@ const caps: DossierCaps = {
 };
 
 mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+copyInputs(out);
+
+function copyInputs(outDir) {
+  cpSync(join(here, 'game'), join(outDir, 'game'), { recursive: true });
+  mkdirSync(join(outDir, 'screenshots'), { recursive: true });
+  if (existsSync(join(here, 'screenshots'))) {
+    cpSync(join(here, 'screenshots'), join(outDir, 'screenshots'), { recursive: true });
+  }
 }
 
 try {
   // buildDossier returns the dossier's bytes; decode them to count the screenshots.
   const dossier = buildDossier(out, caps);
   writeFileSync(join(out, 'dossier.json'), dossier);
-  const parsed = JSON.parse(new TextDecoder().decode(dossier));
-  const shots = parsed.images ?? [];
-  console.log(
-    `dossier.json written: ${dossier.length} bytes, ` +
-      `${shots.length} screenshot${shots.length === 1 ? '' : 's'}`,
-  );
+  reportDossier(dossier);
 } catch (err) {
   if (err instanceof DossierError) {
     // buildDossier stops at its first refusal; the message names the file and the cap.
@@ -65,3 +64,13 @@ try {
 // DOSSIER_MAX_IMAGES images and DOSSIER_MAX_BYTES bytes, and this bounty allows fewer.
 void DOSSIER_MAX_IMAGES;
 void DOSSIER_MAX_BYTES;
+
+/** One line of hand-in evidence: dossier size and how many screenshots it holds. */
+function reportDossier(dossier) {
+  const parsed = JSON.parse(new TextDecoder().decode(dossier));
+  const shots = parsed.images ?? [];
+  console.log(
+    `dossier.json written: ${dossier.length} bytes, ` +
+      `${shots.length} screenshot${shots.length === 1 ? '' : 's'}`,
+  );
+}

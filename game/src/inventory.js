@@ -1,19 +1,18 @@
-// The inventory strip: one file, one job. Two slots, drawn as little canvases with
-// the same painted icons the scene uses, so the strip is part of the game, not a menu.
-// Click a held item to select it (it lifts, gold-rimmed), click it again to put it down,
-// then click a hotspot to use it there. Empty slots stay visible, labelled, honest.
+// The inventory strip: one file, one job. Two slots, drawn as little canvases
+// with the same painted icons the scene uses, so the strip is part of the game,
+// not a menu. Click a held item to select it (it lifts, gold-rimmed), click it
+// again to put it down, then click a spot to use it there. Empty slots stay
+// visible, labelled, honest.
 
-import { ITEMS } from './config.js';
+import { BELONGINGS } from './config.js';
 
 /** Paint a tiny icon for an item onto a 64x64 canvas. Oil can, brass key: both original. */
-export function paintItemIcon(canvas, itemId) {
+export function drawItemIcon(canvas, item) {
   const c = canvas.getContext('2d');
-  const W = canvas.width;
-  const H = canvas.height;
-  c.clearRect(0, 0, W, H);
+  c.clearRect(0, 0, canvas.width, canvas.height);
   c.lineJoin = 'round';
   c.lineCap = 'round';
-  if (itemId === 'oil') {
+  if (item === 'oil') {
     // A squat brass oil can: body, spout, handle, cap.
     c.fillStyle = '#c9973f';
     c.strokeStyle = '#6e4a15';
@@ -75,6 +74,7 @@ export function paintItemIcon(canvas, itemId) {
     c.moveTo(54, 32);
     c.lineTo(54, 40);
     c.stroke();
+    // A glint on the bow.
     c.strokeStyle = '#f7e3a1';
     c.lineWidth = 2;
     c.beginPath();
@@ -84,54 +84,58 @@ export function paintItemIcon(canvas, itemId) {
   }
 }
 
+/** Paint the dashed empty-slot outline. */
+function drawEmptySlot(canvas) {
+  const c = canvas.getContext('2d');
+  c.clearRect(0, 0, canvas.width, canvas.height);
+  c.strokeStyle = 'rgba(247,227,161,0.25)';
+  c.lineWidth = 2;
+  c.setLineDash([4, 4]);
+  c.strokeRect(10, 10, 44, 44);
+  c.setLineDash([]);
+}
+
 /**
- * Build the strip. onSelect(itemId|null) fires on every click; the caller owns the rules.
- * refresh(state) repaints held/empty and the selection ring.
+ * Build the strip. onPick(item) fires on every click; the caller owns the rules.
+ * refresh(g) repaints held/empty and the selection ring.
  */
-export function createInventory(stripEl, onSelect) {
+export function createStrip(stripEl, onPick) {
   const slots = {};
   for (const key of ['oil', 'key']) {
-    const item = ITEMS[key];
+    const def = BELONGINGS[key];
     const slot = document.createElement('button');
     slot.className = 'slot';
     slot.type = 'button';
-    slot.setAttribute('aria-label', item.name);
+    slot.setAttribute('aria-label', def.name);
+    slot.title = def.note;
     const icon = document.createElement('canvas');
     icon.width = 64;
     icon.height = 64;
     icon.className = 'slot-icon';
     const label = document.createElement('span');
     label.className = 'slot-label';
-    label.textContent = item.name;
+    label.textContent = def.name;
     slot.append(icon, label);
     slot.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      onSelect(key);
+      onPick(key);
     });
     stripEl.appendChild(slot);
     slots[key] = { slot, icon, label };
   }
 
   return {
-    refresh(state) {
+    refresh(g) {
       for (const key of ['oil', 'key']) {
         const { slot, icon, label } = slots[key];
-        const held = key === 'oil' ? state.hasOil : state.hasKey;
-        const selected = state.selectedItem === key;
+        const held = key === 'oil' ? g.oil : g.key;
+        const selected = g.chosen === key;
         slot.classList.toggle('held', held);
         slot.classList.toggle('selected', selected && held);
         slot.disabled = !held;
-        label.textContent = held ? ITEMS[key].name : '— empty —';
-        if (held) paintItemIcon(icon, key);
-        else {
-          const c = icon.getContext('2d');
-          c.clearRect(0, 0, icon.width, icon.height);
-          c.strokeStyle = 'rgba(247,227,161,0.25)';
-          c.lineWidth = 2;
-          c.setLineDash([4, 4]);
-          c.strokeRect(10, 10, 44, 44);
-          c.setLineDash([]);
-        }
+        label.textContent = held ? BELONGINGS[key].name : '— empty —';
+        if (held) drawItemIcon(icon, key);
+        else drawEmptySlot(icon);
       }
     },
   };

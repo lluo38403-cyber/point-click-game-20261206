@@ -40,6 +40,21 @@ node serve.ts
 Or open `game/index.html` from any static server. The game is plain static files
 under `game/` and makes zero network requests.
 
+## Walkthrough (spoilers)
+
+1. Click the **cupboard** — Mira takes Grandmother's oil can.
+2. Click **Brine the cat** — a pet, and the brass key comes clattering off the high shelf.
+3. Click the fallen **brass key** to pick it up.
+4. Select the **oil can** in the strip, then click the **storm lantern** to fill it.
+5. Click the **lantern** again — the flint wheel catches and she burns.
+6. Select the **brass key**, then click the **stair door** — the beam is lit, the Wren is safe.
+
+## Self-test
+
+Open `http://localhost:8080/?selftest=1` — the page plays the whole puzzle
+through its own rules and prints PASS/FAIL per rule. `?shot=start|talk|use|win`
+stages the four screenshot scenes instead.
+
 ## Hand it in
 
 ```sh

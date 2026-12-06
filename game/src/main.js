@@ -1,20 +1,21 @@
-// Boot and the one loop: one file, one job. It wires the world, the painter, the input,
-// the dialogue bar, the inventory strip and the sounds together, and advances Mira in
-// fixed 1/60 s steps — walking first, acting the moment she arrives.
+// Boot and the one loop: one file, one job. It wires the world, the painter, the
+// input, the dialogue bar, the inventory strip and the sounds together, and
+// advances Mira in fixed 1/60 s steps — walking first, acting the moment she
+// arrives.
 //
-// ?seed is ignored (the paint seed is fixed); ?shot=start|talk|use|win stages a scene
-// for a screenshot and sets window.__shotReady; ?selftest=1 plays the puzzle through
-// and writes window.__selftest. The title screen waits for a click; the win screen
-// tallies time and clicks and offers a fresh game.
+// ?shot=start|talk|use|win stages a scene for a screenshot and sets
+// window.__shotReady; ?selftest=1 plays the puzzle through and writes
+// window.__selftest. The title screen waits for a click; the win screen tallies
+// time and clicks and offers a fresh game.
 
-import { FLOOR_BOTTOM, FLOOR_TOP, WALK_SPEED } from './config.js';
-import { createWorld, checkWin, elapsedSeconds, introLines, useHotspot } from './world.js';
-import { createRenderer } from './render.js';
-import { createInput } from './input.js';
-import { createDialogue } from './dialogue.js';
-import { createInventory } from './inventory.js';
-import { createAudio } from './audio.js';
-import { freshWorldForTest, runSelfTest, stageShot } from './shots.js';
+import { FLOOR_Y0, FLOOR_Y1, HINT_MS, WALK_PX_S } from './config.js';
+import { applyUse, maybeWin, newGame, openingLines, secondsPlayed } from './world.js';
+import { createPainter } from './render.js';
+import { bindInput } from './input.js';
+import { createTalker } from './dialogue.js';
+import { createStrip } from './inventory.js';
+import { createSfx } from './audio.js';
+import { freshTestGame, runSelfTest, stageScene } from './shots.js';
 
 const params = new URLSearchParams(window.location.search);
 const shotName = params.get('shot');
@@ -33,90 +34,99 @@ const inventoryEl = document.getElementById('inventory');
 const winStats = document.getElementById('win-stats');
 const winTitle = document.getElementById('win-title');
 
-const state = createWorld();
-const renderer = createRenderer(canvas);
-const audio = createAudio();
-const dialogue = createDialogue(speakerEl, dialogueText, dialogueBar, statusEl);
-const inventory = createInventory(inventoryEl, (itemId) => selectItem(itemId));
+const g = newGame();
+const painter = createPainter(canvas);
+const sfx = createSfx();
+const talker = createTalker(speakerEl, dialogueText, dialogueBar, statusEl);
+const strip = createStrip(inventoryEl, (item) => pickItem(item));
 
-/** The inventory strip and the hint line, kept honest after every change. */
+/** The inventory strip and the top-bar labels, kept honest after every change. */
 function refreshChrome() {
-  inventory.refresh(state);
+  strip.refresh(g);
   const muteBtn = document.getElementById('mute-btn');
-  muteBtn.textContent = audio.muted ? '🔇 Sound off' : '🔊 Sound on';
-  muteBtn.setAttribute('aria-pressed', String(!audio.muted));
-  document.getElementById('hints-btn').textContent = state.showHints ? '✦ Hints on' : '✦ Hints off';
+  muteBtn.textContent = sfx.muted ? '🔇 Sound off' : '🔊 Sound on';
+  muteBtn.setAttribute('aria-pressed', String(!sfx.muted));
+  document.getElementById('hints-btn').textContent = g.hints ? '✦ Hints on' : '✦ Hints off';
 }
 
 /** Pick an item up, or put it back down. Only held items can be picked. */
-function selectItem(itemId) {
-  if (itemId === 'oil' && !state.hasOil) return;
-  if (itemId === 'key' && !state.hasKey) return;
-  state.selectedItem = state.selectedItem === itemId ? null : itemId;
-  audio.play('click');
+function pickItem(item) {
+  if (item === 'oil' && !g.oil) return;
+  if (item === 'key' && !g.key) return;
+  if (item === null) {
+    if (g.chosen === null) return;
+    g.chosen = null;
+  } else {
+    g.chosen = g.chosen === item ? null : item;
+  }
+  sfx.play('click');
   refreshChrome();
 }
 
 /** Show a one-line hint above the dialogue bar for a few seconds. */
-function showHint(text) {
+function showTip(text) {
   hintEl.textContent = text;
   hintEl.classList.add('show');
-  state.hintUntil = performance.now() + 4000;
+  g.tipUntil = performance.now() + HINT_MS;
 }
 
 /** Run one action's outcome: sounds, lines, the win check, the chrome. */
-function applyAction(result) {
-  audio.play(result.sfx);
-  if (result.lines.length > 0) dialogue.say(result.lines);
-  state.selectedItem = null;
-  if (checkWin(state)) {
-    audio.play('win');
-    showWin();
+function resolveAction(result) {
+  sfx.play(result.sfx);
+  if (result.lines.length > 0) talker.say(result.lines);
+  g.chosen = null;
+  if (maybeWin(g)) {
+    sfx.play('win');
+    showWinPanel();
   }
   refreshChrome();
 }
 
 /** Mira walks to (x, y); when she arrives, `then` fires (a use, or nothing). */
 function walkTo(x, y, then) {
-  state.walkTarget = { x, y: Math.max(FLOOR_TOP, Math.min(FLOOR_BOTTOM, y)), then };
-  state.mira.walking = true;
-  state.mira.facing = x >= state.mira.x ? 1 : -1;
+  g.destination = {
+    x,
+    y: Math.max(FLOOR_Y0, Math.min(FLOOR_Y1, y)),
+    then,
+  };
+  g.mira.moving = true;
+  g.mira.dir = x >= g.mira.x ? 1 : -1;
 }
 
-const input = createInput(canvas, state, {
+bindInput(canvas, g, {
   onHover: () => {},
   onWalkTo: (x, y, then) => {
-    audio.unlock();
+    sfx.unlock();
     walkTo(x, y, then);
   },
-  onSelectItem: (itemId) => selectItem(itemId),
+  onPick: (item) => pickItem(item),
   onHelp: () => helpEl.classList.toggle('hidden'),
   onMute: () => {
-    audio.toggleMute();
+    sfx.toggleMute();
     refreshChrome();
   },
 });
 
 // ---- overlays ---------------------------------------------------------------------
-function showWin() {
-  const secs = elapsedSeconds(state);
+function showWinPanel() {
+  const secs = secondsPlayed(g);
   const mins = Math.floor(secs / 60);
   const rest = secs % 60;
   winTitle.textContent = 'The beam is lit — the Wren is safe!';
   winStats.textContent = `Mira lit the lantern and opened the stairs in ${mins}:${String(rest).padStart(2, '0')} ` +
-    `and ${state.clicks} clicks, with a little help from a cat.`;
+    `and ${g.taps} clicks, with a little help from a cat.`;
   winEl.classList.remove('hidden');
 }
 
 function dismissTitle() {
-  if (state.screen !== 'title') return;
-  audio.unlock();
-  audio.play('pickup');
-  state.screen = 'play';
-  state.startedAt = Date.now();
+  if (g.phase !== 'title') return;
+  sfx.unlock();
+  sfx.play('pickup');
+  g.phase = 'play';
+  g.beganAt = Date.now();
   titleEl.classList.add('hidden');
-  dialogue.say(introLines());
-  showHint('Click the floor to walk. Click something shiny to use it.');
+  talker.say(openingLines());
+  showTip('Click the floor to walk. Click something shiny to use it.');
   refreshChrome();
 }
 
@@ -125,27 +135,35 @@ document.getElementById('begin-btn').addEventListener('click', (ev) => {
   ev.stopPropagation();
   dismissTitle();
 });
+// Enter or Space on the title screen starts the game too, for keyboard players.
+document.addEventListener('keydown', (ev) => {
+  if (g.phase !== 'title') return;
+  if (ev.key === 'Enter' || ev.key === ' ') {
+    ev.preventDefault();
+    dismissTitle();
+  }
+});
 document.getElementById('again-btn').addEventListener('click', () => {
   window.location.search = '';
 });
 document.getElementById('help-btn').addEventListener('click', (ev) => {
   ev.stopPropagation();
-  audio.unlock();
+  sfx.unlock();
   helpEl.classList.toggle('hidden');
 });
 document.getElementById('close-help').addEventListener('click', () => helpEl.classList.add('hidden'));
 document.getElementById('hints-btn').addEventListener('click', (ev) => {
   ev.stopPropagation();
-  state.showHints = !state.showHints;
+  g.hints = !g.hints;
   refreshChrome();
 });
 document.getElementById('mute-btn').addEventListener('click', (ev) => {
   ev.stopPropagation();
-  audio.unlock();
-  audio.toggleMute();
+  sfx.unlock();
+  sfx.toggleMute();
   refreshChrome();
 });
-dialogueBar.addEventListener('click', () => dialogue.poke());
+dialogueBar.addEventListener('click', () => talker.poke());
 
 // ---- the loop ------------------------------------------------------------------------
 const STEP = 1 / 60;
@@ -153,32 +171,32 @@ let last = performance.now();
 let acc = 0;
 
 function step(dt) {
-  // Walking: ease toward the target; arrive, then act at once.
-  if (state.walkTarget) {
-    const m = state.mira;
-    const dx = state.walkTarget.x - m.x;
-    const dy = state.walkTarget.y - m.y;
+  // Walking: ease toward the destination; arrive, then act at once.
+  if (g.destination) {
+    const m = g.mira;
+    const dx = g.destination.x - m.x;
+    const dy = g.destination.y - m.y;
     const dist = Math.hypot(dx, dy);
-    const move = WALK_SPEED * dt;
+    const move = WALK_PX_S * dt;
     if (dist <= Math.max(move, 6)) {
-      m.x = state.walkTarget.x;
-      m.y = state.walkTarget.y;
-      m.walking = false;
-      const then = state.walkTarget.then;
-      state.walkTarget = null;
-      if (then && then.type === 'use') {
-        applyAction(useHotspot(state, then.id, then.item ?? null));
+      m.x = g.destination.x;
+      m.y = g.destination.y;
+      m.moving = false;
+      const then = g.destination.then;
+      g.destination = null;
+      if (then && then.kind === 'use') {
+        resolveAction(applyUse(g, then.id, then.item ?? null));
       }
     } else {
       m.x += (dx / dist) * move;
       m.y += (dy / dist) * move;
-      m.facing = dx >= 0 ? 1 : -1;
-      m.walking = true;
+      m.dir = dx >= 0 ? 1 : -1;
+      m.moving = true;
     }
   }
-  if (state.hintUntil && performance.now() > state.hintUntil) {
+  if (g.tipUntil && performance.now() > g.tipUntil) {
     hintEl.classList.remove('show');
-    state.hintUntil = 0;
+    g.tipUntil = 0;
   }
 }
 
@@ -190,34 +208,34 @@ function frame(now) {
     step(STEP);
     acc -= STEP;
   }
-  dialogue.update(now);
-  renderer.draw(state, now, { frozen: Boolean(shotName) });
+  talker.update(now);
+  painter.paint(g, now, { frozen: Boolean(shotName) });
   if (!shotName && !selftest) requestAnimationFrame(frame);
 }
 
 // ---- staged shots and the self-test -----------------------------------------------------
 if (selftest) {
-  const report = runSelfTest(freshWorldForTest(), useHotspot, checkWin);
+  const report = runSelfTest(freshTestGame(), applyUse, maybeWin);
   window.__selftest = report;
   document.title = report.pass ? 'SELFTEST PASS' : 'SELFTEST FAIL';
   const pre = document.createElement('pre');
   pre.id = 'selftest';
   pre.textContent = report.log.join('\n');
   document.body.appendChild(pre);
-  renderer.draw(state, 1200, { frozen: true });
+  painter.paint(g, 1200, { frozen: true });
 } else if (shotName) {
   // A staged scene is already playing: the title never shows in a screenshot.
   titleEl.classList.add('hidden');
   helpEl.classList.add('hidden');
-  stageShot(shotName, state, dialogue);
-  if (shotName === 'win') showWin();
+  stageScene(shotName, g, talker);
+  if (shotName === 'win') showWinPanel();
   refreshChrome();
   // Paint twice (fonts, layout), fast-forward the typewriter to the last queued
   // line, and announce readiness for the screenshot.
-  renderer.draw(state, 1200, { frozen: true });
+  painter.paint(g, 1200, { frozen: true });
   requestAnimationFrame(() => {
-    for (let i = 0; i < 400; i += 1) dialogue.update(1200 + i * 100);
-    renderer.draw(state, 1200, { frozen: true });
+    for (let i = 0; i < 400; i += 1) talker.update(1200 + i * 100);
+    painter.paint(g, 1200, { frozen: true });
     window.__shotReady = true;
   });
 } else {
