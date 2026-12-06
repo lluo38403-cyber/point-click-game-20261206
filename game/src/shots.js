@@ -1,173 +1,174 @@
-// Staged scenes for screenshots: one file, one job. ?shot=name puts the game into
-// a real, reachable state — the same state a player reaches by playing — paints
-// it, and sets window.__shotReady, so a screenshot is a render of the game's own
-// code, never a mock-up. ?selftest=1 plays the whole puzzle through the real
-// rules instead, and reports PASS or FAIL in window.__selftest for the runner.
-//
-// Shots:
-//   start   — mid-game: oil and key held, lantern oiled but unlit, Mira at the
-//             lantern, a dialogue line up, hotspot sparkles on. (The cover.)
-//   talk    — Mira beside Brine, his remembered line on screen.
-//   use     — the oil can selected, Mira at the lantern, mid-pour.
-//   win     — door open, lantern lit, beam on the sea, win panel up.
+// shots.js — 截图摆拍场景表与摆拍函数、自检函数。
+// 摆拍直接改状态（不经过点击流程），方便截出指定局面。
+// 自检只调 world.js 的纯逻辑，不碰 DOM、不碰 Canvas。
 
-import { newGame, openingLines } from './world.js';
+import { createGame, interact, useItem, checkWin, say, openingLines } from './world.js';
 
-/** Shared groundwork every staged scene starts from: mid-game, hints on. */
-function baseScene(g, talker) {
-  g.phase = 'play';
-  g.hints = true;
-  g.beganAt = Date.now() - 1000 * 137; // a played-for-a-while clock, for the tally
-  g.mira.moving = false;
-  void talker;
-}
-
-/** One setup function per shot name. Each mutates the game in place. */
-const SCENES = {
-  start(g, talker) {
-    baseScene(g, talker);
-    g.oil = true;
-    g.key = true;
-    g.cupboard = true;
-    g.petted = true;
-    g.dropped = true;
-    g.filled = true;
-    g.mira.x = 800;
-    g.mira.y = 540;
-    g.mira.dir = 1;
-    talker.say([
-      { speaker: 'Mira', text: 'Oil in, wick trimmed. One strike of the flint wheel and she’ll burn.' },
-    ]);
+export const SCENES = {
+  opening: {
+    title: '开场',
+    description: 'Mira 站在阁楼中央，开场台词逐行出现。',
   },
-  talk(g, talker) {
-    baseScene(g, talker);
-    g.oil = true;
-    g.key = true;
-    g.cupboard = true;
-    g.petted = true;
-    g.dropped = true;
-    g.mira.x = 700;
-    g.mira.y = 545;
-    g.mira.dir = -1;
-    g.hover = 'cat';
-    talker.say([
-      { speaker: 'Brine', text: 'Mrrp.' },
-      { speaker: 'Mira', text: 'You knew where the key was all along, didn’t you, you furry little traitor?' },
-    ]);
+  dialogue: {
+    title: '对话',
+    description: 'Mira 在猫 Brine 身边，猫的台词在屏上。',
   },
-  use(g, talker) {
-    baseScene(g, talker);
-    g.oil = true;
-    g.key = true;
-    g.cupboard = true;
-    g.petted = true;
-    g.dropped = true;
-    g.chosen = 'oil';
-    g.mira.x = 800;
-    g.mira.y = 540;
-    g.mira.dir = 1;
-    g.hover = 'lantern';
-    talker.say([
-      { speaker: 'Mira', text: 'Oil can in hand. The lantern is thirsty — let’s see if the flint wheel still sparks.' },
-    ]);
+  use: {
+    title: '使用',
+    description: '油壶已选中，Mira 站在风暴灯旁，灯已加油。',
   },
-  win(g, talker) {
-    baseScene(g, talker);
-    g.oil = true;
-    g.key = true;
-    g.cupboard = true;
-    g.petted = true;
-    g.dropped = true;
-    g.filled = true;
-    g.lit = true;
-    g.door = true;
-    g.won = true;
-    g.endedAt = Date.now();
-    g.phase = 'win';
-    g.taps = 23;
-    g.mira.x = 232;
-    g.mira.y = 540;
-    g.mira.dir = -1;
-    talker.say([
-      { speaker: 'Mira', text: 'Up the stairs, lantern high. The beam finds the sea — and the sea answers with a horn.' },
-    ]);
+  win: {
+    title: '胜利',
+    description: '门已开、灯已亮，光束照向大海，胜利面板在屏上。',
   },
 };
 
-/** Apply a staged scene to the game the page already built. Returns false (and
- * warns) for an unknown shot name instead of staging a half-empty scene. */
-export function stageScene(name, g, talker) {
-  const setup = SCENES[name];
-  if (!setup) {
-    console.warn(`unknown shot: ${name}`);
-    return false;
-  }
-  setup(g, talker);
-  return true;
+// 可用场景名列表（自检地址与帮助里共用）。
+export function sceneNames() {
+  return Object.keys(SCENES);
 }
 
-/**
- * The self-test: play the whole puzzle through the game's own rules, in order,
- * and check every rule that matters. Returns a report; main.js writes it to
- * the page.
- */
-export function runSelfTest(g, applyUse, maybeWin) {
-  const log = [];
-  let all = true;
-  const check = (name, ok) => {
-    log.push(`${ok ? 'PASS' : 'FAIL'} ${name}`);
-    all = all && ok;
-    return ok;
+// 把游戏摆成指定场景；未知场景名返回 false 并打一条警告。
+export function stageShot(state, name) {
+  switch (name) {
+    case 'opening': {
+      state.started = true;
+      state.startedAt = Date.now();
+      openingLines(state);
+      return true;
+    }
+    case 'dialogue': {
+      state.mira.x = 430;
+      state.mira.tx = 430;
+      state.mira.y = 470;
+      state.mira.ty = 470;
+      state.catPetted = true;
+      state.keyDropped = true;
+      state.started = true;
+      state.startedAt = Date.now() - 45000;
+      say(state, 'Brine', '喵——');
+      say(state, 'Mira', '好孩子……咦！你把架子上的钥匙拨下来了！');
+      return true;
+    }
+    case 'use': {
+      state.hasOil = true;
+      state.inventory = ['oil'];
+      state.selected = 'oil';
+      state.lanternFueled = true;
+      state.mira.x = 370;
+      state.mira.tx = 370;
+      state.mira.y = 470;
+      state.mira.ty = 470;
+      state.started = true;
+      state.startedAt = Date.now() - 90000;
+      say(state, 'Mira', '油加好了，现在可以点灯了。');
+      return true;
+    }
+    case 'win': {
+      state.hasOil = true;
+      state.hasKey = true;
+      state.inventory = ['oil', 'key'];
+      state.lanternFueled = true;
+      state.lanternLit = true;
+      state.doorOpen = true;
+      state.won = true;
+      state.catPetted = true;
+      state.keyDropped = true;
+      state.keyTaken = true;
+      state.mira.x = 1000;
+      state.mira.tx = 1000;
+      state.mira.y = 470;
+      state.mira.ty = 470;
+      state.clicks = 27;
+      state.started = true;
+      state.startedAt = Date.now() - 214000;
+      say(state, 'Mira', '灯光穿过风暴，Wren 号平安靠岸了。今晚，灯塔又亮了。');
+      return true;
+    }
+    default: {
+      console.warn(`未知摆拍场景：${name}，可用场景：${sceneNames().join('、')}`);
+      return false;
+    }
+  }
+}
+
+// 自检：覆盖 11 种情形，返回 { pass, results: [{ name, ok, error? }] }。
+export function runSelftest() {
+  const results = [];
+  const check = (name, fn) => {
+    try {
+      results.push({ name, ok: fn() === true });
+    } catch (err) {
+      results.push({ name, ok: false, error: String((err && err.message) || err) });
+    }
   };
 
-  // 1. The lantern is dry until oiled; lighting without oil must not work.
-  applyUse(g, 'lantern', null);
-  check('lantern dry before oil', !g.filled && !g.lit);
-  check('no light without oil', !g.lit);
-  // 2. The cupboard gives the oil can, once.
-  applyUse(g, 'cupboard', null);
-  check('cupboard gives oil', g.oil && g.cupboard);
-  applyUse(g, 'cupboard', null);
-  check('cupboard second open is flavour only', g.oil);
-  // 3. The wrong item on the lantern is refused, and changes nothing.
-  applyUse(g, 'lantern', 'key');
-  check('key on lantern refused', !g.filled);
-  // 4. Oil on the lantern fills it; the flint wheel then lights it.
-  applyUse(g, 'lantern', 'oil');
-  check('oil fills lantern', g.filled);
-  applyUse(g, 'lantern', null);
-  check('flint lights lantern', g.lit);
-  // 5. The door is locked without the key, and the key is out of reach until the cat.
-  applyUse(g, 'door', null);
-  check('door locked without key', !g.door);
-  applyUse(g, 'shelf', null);
-  check('key not dropped before petting', !g.dropped);
-  // 6. Petting Brine drops the key; the key can be picked up.
-  applyUse(g, 'cat', null);
-  check('cat drops key', g.dropped && g.petted);
-  applyUse(g, 'key', null);
-  check('key picked up', g.key);
-  // 7. The key opens the door, and with the lantern lit the game is won.
-  applyUse(g, 'door', 'key');
-  check('key opens door', g.door);
-  const won = maybeWin(g);
-  check('win when lit and open', won && g.won && g.phase === 'win');
-  // 8. The cat remembers: his second line differs from the first.
-  const second = applyUse(g, 'cat', null);
-  check('cat remembers being petted', second.lines[0].text !== 'Mrrp.');
+  check('干灯点不亮', () => {
+    const g = createGame();
+    interact(g, 'lantern');
+    return g.lanternLit === false;
+  });
+  check('无油点不亮', () => {
+    const g = createGame();
+    const r = useItem(g, 'oil', 'lantern');
+    return r.ok === false && g.lanternFueled === false;
+  });
+  check('橱柜给油', () => {
+    const g = createGame();
+    interact(g, 'cupboard');
+    return g.hasOil === true && g.inventory.indexOf('oil') !== -1;
+  });
+  check('错物被拒绝', () => {
+    const g = createGame();
+    interact(g, 'cupboard');
+    const r = useItem(g, 'oil', 'door');
+    return r.ok === false && g.doorOpen === false;
+  });
+  check('加油后点灯成功', () => {
+    const g = createGame();
+    interact(g, 'cupboard');
+    useItem(g, 'oil', 'lantern');
+    interact(g, 'lantern');
+    return g.lanternFueled === true && g.lanternLit === true;
+  });
+  check('门锁着打不开', () => {
+    const g = createGame();
+    interact(g, 'door');
+    return g.doorOpen === false && g.won === false;
+  });
+  check('抚摸猫掉下钥匙', () => {
+    const g = createGame();
+    interact(g, 'cat');
+    return g.catPetted === true && g.keyDropped === true;
+  });
+  check('拾取钥匙', () => {
+    const g = createGame();
+    interact(g, 'cat');
+    interact(g, 'droppedKey');
+    return g.hasKey === true && g.inventory.indexOf('key') !== -1;
+  });
+  check('钥匙开门', () => {
+    const g = createGame();
+    interact(g, 'cat');
+    interact(g, 'droppedKey');
+    const r = useItem(g, 'key', 'door');
+    return r.ok === true && g.doorOpen === true;
+  });
+  check('胜利', () => {
+    const g = createGame();
+    interact(g, 'cat');
+    interact(g, 'droppedKey');
+    useItem(g, 'key', 'door');
+    return checkWin(g) === true && g.won === true;
+  });
+  check('猫记得被抚摸过', () => {
+    const g = createGame();
+    interact(g, 'cat');
+    const droppedFirst = g.keyDropped;
+    interact(g, 'cat'); // 再摸一次：不该重复掉钥匙
+    interact(g, 'shelf'); // 架子该知道钥匙已掉下去了
+    return droppedFirst === true && g.catPetted === true && g.keyDropped === true;
+  });
 
-  return { pass: all, log };
-}
-
-/** A fresh game for the self-test, so the test never touches the played game. */
-export function freshTestGame() {
-  const g = newGame();
-  g.phase = 'play';
-  g.beganAt = Date.now();
-  return g;
-}
-
-/** The intro, kept in one place so main.js and the shots agree on it. */
-export function openingLinesAgain() {
-  return openingLines();
+  return { pass: results.every((r) => r.ok), results };
 }

@@ -1,126 +1,83 @@
-// Input: one file, one job. The mouse (and the keyboard, for the same verbs)
-// drives everything: hover names a spot and bends the cursor, a click walks Mira
-// there and then the action answers at once — never a wait, never a walk to
-// nowhere.
-//
-// Clicking a spot queues {kind:'use', id} at its approach point; clicking the
-// floor queues a plain walk. Using a chosen inventory item on a spot hands the
-// item along, so the same click both walks and uses.
+// input.js — 鼠标与键盘。
+// 命中判定三种形状；键盘用 e.code 区分（Digit1 / Digit2 / KeyH / KeyM），
+// 不用 e.key，避免输入法与大小写干扰。
 
-import { FLOOR_Y0, FLOOR_Y1, SPOTS, STAGE_H, STAGE_W } from './config.js';
-import { usableSpots } from './world.js';
+import { CANVAS_W, CANVAS_H, FLOOR_Y } from './config.js';
 
-/** Point-in-shape for every spot kind, in logical stage pixels. */
-export function spotAt(g, x, y) {
-  for (const s of usableSpots(g)) {
-    if (s.shape === 'disc') {
-      const dx = x - s.cx;
-      const dy = y - s.cy;
-      if (dx * dx + dy * dy <= s.r * s.r) return s;
-    } else if (s.shape === 'box') {
-      if (x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h) return s;
-    } else if (s.shape === 'oval') {
-      const dx = (x - s.cx) / s.rx;
-      const dy = (y - s.cy) / s.ry;
-      if (dx * dx + dy * dy <= 1) return s;
+// 客户端坐标换算成画布坐标（画布可能被 CSS 缩放）。
+// 画布尚未布局（宽高为 0）时返回原点，防除零。
+export function toCanvasCoords(canvas, clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
+  return {
+    x: ((clientX - rect.left) * canvas.width) / rect.width,
+    y: ((clientY - rect.top) * canvas.height) / rect.height,
+  };
+}
+
+// 从后往前测：后画的（上层）热点优先命中。
+export function hitHotspot(x, y, hotspots) {
+  for (let i = hotspots.length - 1; i >= 0; i--) {
+    const h = hotspots[i];
+    if (h.kind === 'circle') {
+      const dx = x - h.x;
+      const dy = y - h.y;
+      if (dx * dx + dy * dy <= h.r * h.r) return h;
+    } else if (h.kind === 'rect') {
+      if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h;
+    } else if (h.kind === 'ellipse') {
+      const dx = (x - h.x) / h.rx;
+      const dy = (y - h.y) / h.ry;
+      if (dx * dx + dy * dy <= 1) return h;
     }
   }
   return null;
 }
 
-/** Where Mira may stand: the floor band, clamped, so a click on the wall still walks. */
-export function clampStep(x, y) {
+// 点地板走路：限制在地板带内，别让 Mira 走进墙里。
+export function clampPoint(x, y) {
   return {
-    x: Math.max(60, Math.min(STAGE_W - 60, x)),
-    y: Math.max(FLOOR_Y0, Math.min(FLOOR_Y1, y)),
+    x: Math.min(Math.max(x, 30), CANVAS_W - 30),
+    y: Math.min(Math.max(y, FLOOR_Y - 10), CANVAS_H - 24),
   };
 }
 
-const ITEM_LABELS = { oil: 'oil can', key: 'brass key' };
-
-/**
- * Wire the canvas and the keyboard. Hooks the owner supplies:
- *   onHover(spot|null), onWalkTo(x, y, then), onPick(item|null),
- *   onHelp(), onMute()
- */
-export function bindInput(canvas, g, hooks) {
-  const tip = document.getElementById('tooltip');
-
-  function toStage(ev) {
-    const box = canvas.getBoundingClientRect();
-    return {
-      x: ((ev.clientX - box.left) / box.width) * STAGE_W,
-      y: ((ev.clientY - box.top) / box.height) * STAGE_H,
-    };
-  }
-
-  function showTip(ev, text) {
-    tip.style.display = 'block';
-    tip.textContent = text;
-    tip.style.left = `${ev.clientX + 14}px`;
-    tip.style.top = `${ev.clientY - 10}px`;
-  }
-
-  canvas.addEventListener('mousemove', (ev) => {
-    if (g.phase !== 'play') {
-      tip.style.display = 'none';
-      return;
-    }
-    const p = toStage(ev);
-    const hit = spotAt(g, p.x, p.y);
-    g.hover = hit ? hit.id : null;
-    hooks.onHover(hit);
-    if (hit) {
-      canvas.style.cursor = g.chosen ? 'copy' : 'pointer';
-      const label = g.chosen ? `Use ${ITEM_LABELS[g.chosen]} on ${hit.name}` : hit.name;
-      showTip(ev, label);
-    } else {
-      canvas.style.cursor = 'default';
-      tip.style.display = 'none';
+// handlers: { selectSlot(index), escape(), toggleHelp(), toggleMute(), confirm() }
+export function bindKeyboard(handlers) {
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat) return; // 按住不放只触发一次
+    switch (e.code) {
+      case 'Digit1':
+        handlers.selectSlot(0);
+        break;
+      case 'Digit2':
+        handlers.selectSlot(1);
+        break;
+      case 'Escape':
+        handlers.escape();
+        break;
+      case 'KeyH':
+        handlers.toggleHelp();
+        break;
+      case 'KeyM':
+        handlers.toggleMute();
+        break;
+      case 'Enter':
+      case 'Space':
+        e.preventDefault();
+        handlers.confirm();
+        break;
+      default:
+        break;
     }
   });
-
-  canvas.addEventListener('mouseleave', () => {
-    g.hover = null;
-    tip.style.display = 'none';
-    hooks.onHover(null);
-  });
-
-  canvas.addEventListener('click', (ev) => {
-    if (g.phase !== 'play') return;
-    g.taps += 1;
-    const p = toStage(ev);
-    const hit = spotAt(g, p.x, p.y);
-    if (hit) {
-      // Walk to the approach point, then use it (with the chosen item, if any).
-      hooks.onWalkTo(hit.approach.x, hit.approach.y, { kind: 'use', id: hit.id, item: g.chosen });
-      return;
-    }
-    const w = clampStep(p.x, p.y);
-    hooks.onWalkTo(w.x, w.y, null);
-  });
-
-  // Keyboard mirrors the mouse: 1/2 pick an item, Esc puts it down, H helps, M mutes.
-  // Esc also closes the help panel first when it is open, instead of dropping
-  // the item underneath it.
-  document.addEventListener('keydown', (ev) => {
-    if (g.phase !== 'play') return;
-    const helpEl = document.getElementById('help');
-    if (ev.key === 'Escape' && helpEl && !helpEl.classList.contains('hidden')) {
-      hooks.onHelp();
-      return;
-    }
-    if (ev.code === 'Digit1' && g.oil) hooks.onPick('oil');
-    else if (ev.code === 'Digit2' && g.key) hooks.onPick('key');
-    else if (ev.key === 'Escape') hooks.onPick(null);
-    else if (ev.code === 'KeyH') hooks.onHelp();
-    else if (ev.code === 'KeyM') hooks.onMute();
-  });
-
-  return {
-    spotAt: (x, y) => spotAt(g, x, y),
-  };
 }
 
-/** Keep the spot table import honest for readers of the module graph. */
-export const SPOT_TOTAL = SPOTS.length;
+// 画布点按：返回画布坐标，交给主模块决定是走路还是互动。
+export function bindPointer(canvas, onTap) {
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const p = toCanvasCoords(canvas, e.clientX, e.clientY);
+    onTap(p.x, p.y);
+  });
+}

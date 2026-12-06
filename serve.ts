@@ -1,87 +1,99 @@
-// A tiny static server for game/ (Node 22+, standard library only), so the game
-// can be played locally without a build step:
-//
-//   node serve.ts            # then open http://localhost:8080
-//   node serve.ts --port 9000
-//
-// It serves only files under game/, sends the MIME types a browser game needs,
-// and otherwise does nothing clever. This is a development convenience, not a
-// web server.
+// serve.ts — 静态服务器，只服务 game 目录。
+// 用法：bun serve.ts [--port <端口>] [端口]
+//      bun serve.ts --help
+// 默认端口 8080；支持 HEAD 请求；防路径穿越。
 
-import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFile, stat } from 'node:fs/promises';
+import { join, extname, normalize, resolve, sep } from 'node:path';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-
-function pickPort(argv) {
-  const at = argv.indexOf('--port');
-  const n = at === -1 ? 8080 : Number(argv[at + 1]);
-  return Number.isInteger(n) && n > 0 && n < 65536 ? n : 8080;
-}
-
-if (process.argv.includes('--help') || process.argv.includes('-h')) {
-  console.log('usage: node serve.ts [--port N]   (default port 8080, serves game/)');
-  process.exit(0);
-}
-
-const port = pickPort(process.argv.slice(2));
-
-const MIME = {
+const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname;
+function printUsage() {
+  console.log('用法：bun serve.ts [--port <端口>] [端口]');
+  console.log('  只服务 game 目录，默认端口 8080。');
+  console.log('  例：bun serve.ts --port 8080');
+  console.log('      bun serve.ts 8080');
+  console.log('      bun serve.ts --help');
+}
+
+const args = process.argv.slice(2);
+if (args.includes('--help') || args.includes('-h')) {
+  printUsage();
+  process.exit(0);
+}
+
+let port = 8080;
+const portFlag = args.indexOf('--port');
+if (portFlag >= 0 && args[portFlag + 1]) {
+  const p = Number(args[portFlag + 1]);
+  if (Number.isInteger(p) && p > 0 && p < 65536) port = p;
+} else if (args[0] && /^\d+$/.test(args[0])) {
+  const p = Number(args[0]);
+  if (Number.isInteger(p) && p > 0 && p < 65536) port = p;
+}
+
+const root = resolve(join(process.cwd(), 'game'));
+
+const server = createServer(async (req, res) => {
   try {
-    pathname = decodeURIComponent(url.pathname);
-  } catch {
-    response.writeHead(400).end('bad request');
-    return;
-  }
-  if (pathname.endsWith('/')) pathname += 'index.html';
-  // Resolve inside game/ only — a path that climbs out is refused, not served.
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
-    return;
-  }
-  let size;
-  try {
-    const stats = statSync(file);
-    if (!stats.isFile()) throw new Error('not a file');
-    size = stats.size;
-  } catch {
-    response.writeHead(404).end('not found');
-    return;
-  }
-  // HEAD asks for headers only: answer with the same headers, no body.
-  if (request.method === 'HEAD') {
-    response.writeHead(200, {
-      'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'content-length': size,
-      'cache-control': 'no-store',
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    console.log(`${req.method} ${url.pathname}`);
+    // 浏览器会自动要 favicon：游戏没有图标文件，回 204，免得控制台刷 404。
+    if (url.pathname === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    let pathname = decodeURIComponent(url.pathname);
+    if (pathname === '/') pathname = '/index.html';
+    // 防路径穿越：归一化后必须仍在 game 目录内。
+    const filePath = resolve(join(root, normalize(pathname)));
+    if (filePath !== root && !filePath.startsWith(root + sep)) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+    const info = await stat(filePath);
+    if (!info.isFile()) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+    const type = MIME[extname(filePath).toLowerCase()] || 'application/octet-stream';
+    res.writeHead(200, {
+      'Content-Type': type,
+      'Content-Length': info.size,
     });
-    response.end();
-    return;
+    // HEAD 只回头不回体。
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    const body = await readFile(filePath);
+    res.end(body);
+  } catch (err) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not Found');
   }
-  response.writeHead(200, {
-    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'content-length': size,
-    'cache-control': 'no-store',
-  });
-  createReadStream(file).pipe(response);
-}).listen(port, '127.0.0.1', () => {
-  console.log(`game/ is on http://localhost:${port}`);
+});
+
+server.listen(port, () => {
+  console.log(`静态服务器已启动：http://localhost:${port}/（只服务 game 目录）`);
 });

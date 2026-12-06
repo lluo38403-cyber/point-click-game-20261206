@@ -1,303 +1,266 @@
-/* The Last Lantern: the page around the canvas. Warm paper, brass and dusk blue;
-   the HUD is part of the scene, not a menu slapped on top of it. */
-
+/* The Last Lantern — 页面样式：深色阁楼主题，暖黄点缀。 */
 * { box-sizing: border-box; }
 
-html, body {
+body {
   margin: 0;
-  height: 100%;
-  background: #14100c;
-  font-family: Georgia, 'Times New Roman', serif;
-  color: #f2e6c8;
+  background: #17120e;
+  color: #f2e6c9;
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
 }
 
+#app {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 12px 16px 24px;
+}
+
+/* 顶部栏 */
+#topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 4px 12px;
+}
+
+#topbar h1 {
+  margin: 0;
+  font-size: 22px;
+  letter-spacing: 1px;
+  color: #ffd28a;
+}
+
+#topbar .subtitle {
+  font-size: 14px;
+  color: #c9b896;
+  font-weight: normal;
+  margin-left: 8px;
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hint-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+button {
+  font: inherit;
+  color: #f2e6c9;
+  background: #3a2f2a;
+  border: 1px solid #6b5636;
+  border-radius: 8px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+button:hover { background: #4a3b30; }
+
+button.primary {
+  background: #d9a441;
+  border-color: #d9a441;
+  color: #241a14;
+  font-weight: bold;
+  padding: 10px 28px;
+  font-size: 16px;
+}
+
+button.primary:hover { background: #e8b454; }
+
+/* 键盘焦点可见描边 */
+button:focus-visible,
+#game:focus-visible,
+.hint-toggle input:focus-visible,
+#dialogue:focus-visible {
+  outline: 3px solid #ffd28a;
+  outline-offset: 2px;
+}
+
+/* 空物品槽不可点 */
+.slot:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* 舞台 */
 #stage {
   position: relative;
-  width: min(1280px, 100vw);
-  margin: 0 auto;
-  background: #101623;
-  box-shadow: 0 0 60px rgba(0, 0, 0, 0.6);
-  user-select: none;
 }
 
 #game {
   display: block;
   width: 100%;
   height: auto;
-  cursor: default;
-}
-
-/* ---- the top bar -------------------------------------------------------- */
-#topbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  background: linear-gradient(rgba(16, 22, 35, 0.85), rgba(16, 22, 35, 0));
-  pointer-events: none;
-}
-
-#topbar .spacer { flex: 1; }
-
-#game-title {
-  font-size: 20px;
-  font-weight: bold;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: #f7e3a1;
-  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
-  pointer-events: auto;
-}
-
-#topbar button {
-  pointer-events: auto;
-  font: inherit;
-  font-size: 14px;
-  color: #f2e6c8;
-  background: rgba(16, 22, 35, 0.75);
-  border: 1px solid rgba(247, 227, 161, 0.5);
-  border-radius: 999px;
-  padding: 6px 12px;
+  border: 2px solid #6b5636;
+  border-radius: 10px;
+  background: #2b2320;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
-#topbar button:hover { background: rgba(60, 50, 30, 0.9); }
-
-#topbar button:focus-visible,
-.panel button:focus-visible,
-.slot:focus-visible {
-  outline: 2px solid #f7e3a1;
-  outline-offset: 2px;
-}
-
-/* Narrow screens: let the HUD stack instead of squeezing the strip. */
-@media (max-width: 640px) {
-  #hud { flex-direction: column; }
-  #inventory { justify-content: center; }
-  .panel h1 { font-size: 32px; }
-  .panel { padding: 20px 22px; }
-}
-
-/* ---- the HUD: inventory strip + dialogue bar ---------------------------- */
-#hud {
-  display: flex;
-  gap: 12px;
-  align-items: stretch;
-  padding: 10px 12px 12px;
-  background: linear-gradient(#241a10, #171208);
-  border-top: 2px solid #4a3220;
-}
-
+/* 物品栏 */
 #inventory {
   display: flex;
   gap: 10px;
-  align-items: center;
-  padding: 4px 10px 4px 4px;
-  border: 1px solid rgba(247, 227, 161, 0.35);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.3);
+  margin-top: 10px;
+  min-height: 76px;
 }
 
 .slot {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 2px;
-  width: 92px;
-  padding: 4px 2px;
-  background: transparent;
-  border: 2px solid transparent;
-  border-radius: 8px;
-  cursor: pointer;
-  font: inherit;
-  color: #f2e6c8;
+  gap: 8px;
+  min-width: 150px;
+  padding: 6px 12px 6px 6px;
+  background: #241c16;
+  border: 2px solid #6b5636;
+  border-radius: 10px;
+  text-align: left;
 }
 
-.slot:disabled { cursor: default; }
+.slot.selected {
+  border-color: #ffd28a;
+  background: #4a3416;
+  box-shadow: 0 0 0 2px rgba(255, 210, 138, 0.35);
+}
 
-.slot-icon {
+.slot canvas {
   width: 56px;
   height: 56px;
+  flex: none;
 }
 
 .slot-label {
-  font-size: 12px;
-  color: #cbb98a;
-  white-space: nowrap;
+  font-size: 15px;
+  color: #f2e6c9;
 }
 
-.slot.held { border-color: rgba(247, 227, 161, 0.35); }
+.slot-label.empty { color: #8a7a64; }
 
-.slot.selected {
-  border-color: #f7e3a1;
-  background: rgba(247, 227, 161, 0.14);
-  transform: translateY(-3px);
-  box-shadow: 0 4px 14px rgba(247, 227, 161, 0.25);
-}
-
-.slot.selected .slot-label { color: #f7e3a1; }
-
+/* 对话栏 */
 #dialogue {
-  flex: 1;
-  min-height: 88px;
-  padding: 10px 16px;
-  border: 1px solid rgba(247, 227, 161, 0.35);
+  margin-top: 10px;
+  min-height: 84px;
+  padding: 12px 16px;
+  background: #241c16;
+  border: 1px solid #6b5636;
   border-radius: 10px;
-  background: rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
 
 #speaker {
-  display: inline-block;
-  font-size: 14px;
+  display: block;
   font-weight: bold;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #f7e3a1;
-  border-bottom: 1px solid rgba(247, 227, 161, 0.5);
-  padding-bottom: 2px;
+  color: #ffd28a;
+  font-size: 14px;
   margin-bottom: 4px;
 }
 
-#speaker.cat { color: #9fd08a; }
+#speaker:empty { display: none; }
 
-#dialogue-text {
+#line {
   margin: 0;
-  font-size: 17px;
-  line-height: 1.45;
-  color: #f2e6c8;
+  font-size: 16px;
+  line-height: 1.6;
+  min-height: 26px;
 }
 
-/* ---- hint bubble and hover tooltip -------------------------------------- */
-#hint {
-  position: absolute;
-  left: 50%;
-  bottom: 128px;
-  transform: translateX(-50%);
-  max-width: 80%;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(16, 22, 35, 0.9);
-  border: 1px solid rgba(247, 227, 161, 0.5);
-  color: #f7e3a1;
-  font-size: 14px;
-  opacity: 0;
-  transition: opacity 0.3s;
-  pointer-events: none;
-  white-space: nowrap;
-}
-
-#hint.show { opacity: 1; }
-
-#tooltip {
-  position: fixed;
-  display: none;
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: rgba(16, 22, 35, 0.92);
-  border: 1px solid rgba(247, 227, 161, 0.6);
-  color: #f7e3a1;
+/* 状态行 */
+.status {
+  margin: 8px 2px 0;
   font-size: 13px;
-  pointer-events: none;
-  z-index: 30;
-  white-space: nowrap;
+  color: #a89880;
 }
 
-/* ---- overlays: title, help, win ---------------------------------------- */
+/* 遮罩面板 */
 .overlay {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(10, 8, 14, 0.72);
-  z-index: 20;
+  background: rgba(10, 7, 5, 0.72);
+  border-radius: 10px;
+  z-index: 10;
 }
 
-.overlay.hidden { display: none; }
-
-/* The win overlay stays light, so the lit attic shows around the panel. */
-#win { background: rgba(10, 8, 14, 0.45); }
+.overlay[hidden] { display: none; }
 
 .panel {
-  max-width: 620px;
-  margin: 16px;
-  padding: 28px 34px;
-  text-align: center;
-  background: linear-gradient(#2b2118, #1c150e);
-  border: 2px solid #c9973f;
+  max-width: 560px;
+  width: calc(100% - 48px);
+  padding: 28px 32px;
+  background: #2b211a;
+  border: 1px solid #d9a441;
   border-radius: 14px;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.7);
-}
-
-.panel h1 {
-  margin: 0 0 6px;
-  font-size: 44px;
-  letter-spacing: 0.06em;
-  color: #f7e3a1;
+  text-align: center;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
 }
 
 .panel h2 {
   margin: 0 0 10px;
+  color: #ffd28a;
   font-size: 28px;
-  color: #f7e3a1;
 }
 
 .panel .tagline {
-  font-style: italic;
-  color: #d9c48f;
+  color: #e8b454;
+  font-size: 15px;
+  margin: 0 0 14px;
 }
 
-.panel p { line-height: 1.55; font-size: 16px; }
+.panel .story {
+  line-height: 1.7;
+  margin: 0 0 14px;
+  text-align: left;
+}
 
-.panel .how { font-size: 14px; color: #cbb98a; }
+.panel .howto {
+  font-size: 14px;
+  color: #c9b896;
+  line-height: 1.6;
+  margin: 0 0 18px;
+  text-align: left;
+}
 
 .panel ul {
   text-align: left;
-  line-height: 1.6;
-  font-size: 15px;
+  line-height: 1.9;
+  margin: 0 0 18px;
+  padding-left: 22px;
 }
 
-.panel button {
-  margin-top: 10px;
-  font: inherit;
-  font-size: 17px;
+.panel .stats {
+  font-size: 16px;
+  margin: 0 0 18px;
+}
+
+.selftest {
   font-weight: bold;
-  color: #241608;
-  background: linear-gradient(#f7e3a1, #d9a441);
-  border: none;
-  border-radius: 999px;
-  padding: 12px 28px;
-  cursor: pointer;
-  box-shadow: 0 4px 18px rgba(217, 164, 65, 0.4);
+  font-size: 16px;
+  color: #9fd68a;
+  margin: 0 0 14px;
 }
 
-.panel button:hover { filter: brightness(1.08); }
-
-#win-stats { color: #d9c48f; font-style: italic; }
-
-/* Read aloud, never shown: the status line screen readers announce. */
-#status {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* 窄屏：纵向堆叠 */
+@media (max-width: 640px) {
+  #app { padding: 8px 10px 16px; }
+  #topbar { flex-wrap: wrap; }
+  #topbar h1 { font-size: 18px; }
+  .panel { padding: 20px; }
+  .panel h2 { font-size: 22px; }
+  .slot { min-width: 0; flex: 1; }
+  #line { font-size: 15px; }
 }
 
-#selftest {
-  position: absolute;
-  left: 8px;
-  top: 8px;
-  z-index: 40;
-  background: rgba(0, 0, 0, 0.85);
-  color: #b8ffb0;
-  font: 12px monospace;
-  padding: 8px;
-  white-space: pre;
+/* 减少动态效果偏好：关掉悬停过渡 */
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
 }

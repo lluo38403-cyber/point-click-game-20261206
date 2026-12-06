@@ -1,142 +1,107 @@
-// The inventory strip: one file, one job. Two slots, drawn as little canvases
-// with the same painted icons the scene uses, so the strip is part of the game,
-// not a menu. Click a held item to select it (it lifts, gold-rimmed), click it
-// again to put it down, then click a spot to use it there. Empty slots stay
-// visible, labelled, honest.
+// inventory.js — 两格物品栏与手绘图标。
+// 图标用小 Canvas 现画（油壶、黄铜钥匙），不用图片文件。
+// 物品槽是 <button>，键盘可聚焦，悬停显示提示文字（title 属性）。
 
-import { BELONGINGS } from './config.js';
+import { ITEMS } from './config.js';
 
-/** Paint a tiny icon for an item onto a 64x64 canvas. Oil can, brass key: both original. */
-export function drawItemIcon(canvas, item) {
-  const c = canvas.getContext('2d');
-  c.clearRect(0, 0, canvas.width, canvas.height);
-  c.lineJoin = 'round';
-  c.lineCap = 'round';
-  if (item === 'oil') {
-    // A squat brass oil can: body, spout, handle, cap.
-    c.fillStyle = '#c9973f';
-    c.strokeStyle = '#6e4a15';
-    c.lineWidth = 2.5;
-    c.beginPath();
-    c.moveTo(16, 34);
-    c.quadraticCurveTo(16, 22, 28, 20);
-    c.lineTo(44, 20);
-    c.quadraticCurveTo(50, 20, 50, 30);
-    c.lineTo(50, 46);
-    c.quadraticCurveTo(50, 52, 44, 52);
-    c.lineTo(22, 52);
-    c.quadraticCurveTo(16, 52, 16, 44);
-    c.closePath();
-    c.fill();
-    c.stroke();
-    // Spout, leaning up to the right.
-    c.beginPath();
-    c.moveTo(48, 28);
-    c.lineTo(58, 14);
-    c.lineTo(62, 17);
-    c.lineTo(52, 32);
-    c.closePath();
-    c.fill();
-    c.stroke();
-    // Handle.
-    c.beginPath();
-    c.arc(14, 32, 9, Math.PI * 0.5, Math.PI * 1.5);
-    c.stroke();
-    // Cap + highlight.
-    c.fillStyle = '#8a6524';
-    c.fillRect(30, 14, 12, 7);
-    c.strokeStyle = '#f7e3a1';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(22, 28);
-    c.lineTo(22, 46);
-    c.stroke();
-  } else {
-    // A brass key: round bow, long shaft, two teeth.
-    c.strokeStyle = '#8a6524';
-    c.fillStyle = '#c9973f';
-    c.lineWidth = 3;
-    c.beginPath();
-    c.arc(20, 32, 11, 0, Math.PI * 2);
-    c.fill();
-    c.stroke();
-    c.beginPath();
-    c.arc(20, 32, 5, 0, Math.PI * 2);
-    c.stroke();
-    c.beginPath();
-    c.moveTo(30, 32);
-    c.lineTo(54, 32);
-    c.stroke();
-    c.lineWidth = 4;
-    c.beginPath();
-    c.moveTo(48, 32);
-    c.lineTo(48, 42);
-    c.moveTo(54, 32);
-    c.lineTo(54, 40);
-    c.stroke();
-    // A glint on the bow.
-    c.strokeStyle = '#f7e3a1';
-    c.lineWidth = 2;
-    c.beginPath();
-    c.moveTo(14, 24);
-    c.arc(20, 32, 11, Math.PI * 1.1, Math.PI * 1.4);
-    c.stroke();
-  }
+export function drawOilIcon(ctx, size) {
+  const s = size / 56;
+  ctx.save();
+  ctx.scale(s, s);
+  ctx.clearRect(0, 0, 56, 56);
+  // 壶身
+  ctx.fillStyle = '#8a5a2e';
+  ctx.beginPath();
+  ctx.ellipse(28, 34, 16, 15, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 壶嘴
+  ctx.fillStyle = '#8a5a2e';
+  ctx.beginPath();
+  ctx.moveTo(40, 26);
+  ctx.lineTo(50, 18);
+  ctx.lineTo(50, 26);
+  ctx.lineTo(42, 32);
+  ctx.closePath();
+  ctx.fill();
+  // 壶把
+  ctx.strokeStyle = '#8a5a2e';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(13, 30, 8, Math.PI * 0.5, Math.PI * 1.6);
+  ctx.stroke();
+  // 壶盖与高光
+  ctx.fillStyle = '#d9a441';
+  ctx.fillRect(24, 14, 9, 6);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.beginPath();
+  ctx.ellipse(23, 28, 4, 7, 0.3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
-/** Paint the dashed empty-slot outline. */
-function drawEmptySlot(canvas) {
-  const c = canvas.getContext('2d');
-  c.clearRect(0, 0, canvas.width, canvas.height);
-  c.strokeStyle = 'rgba(247,227,161,0.25)';
-  c.lineWidth = 2;
-  c.setLineDash([4, 4]);
-  c.strokeRect(10, 10, 44, 44);
-  c.setLineDash([]);
+export function drawKeyIcon(ctx, size) {
+  const s = size / 56;
+  ctx.save();
+  ctx.scale(s, s);
+  ctx.clearRect(0, 0, 56, 56);
+  ctx.strokeStyle = '#d9a441';
+  ctx.fillStyle = '#d9a441';
+  ctx.lineWidth = 4;
+  // 钥匙环
+  ctx.beginPath();
+  ctx.arc(16, 28, 9, 0, Math.PI * 2);
+  ctx.stroke();
+  // 钥匙杆
+  ctx.beginPath();
+  ctx.moveTo(25, 28);
+  ctx.lineTo(46, 28);
+  ctx.stroke();
+  // 齿
+  ctx.fillRect(38, 28, 4, 8);
+  ctx.fillRect(44, 28, 4, 6);
+  ctx.restore();
 }
 
-/**
- * Build the strip. onPick(item) fires on every click; the caller owns the rules.
- * refresh(g) repaints held/empty and the selection ring.
- */
-export function createStrip(stripEl, onPick) {
-  const slots = {};
-  for (const key of ['oil', 'key']) {
-    const def = BELONGINGS[key];
+// 重建物品栏 DOM；选中格加 .selected，空格显示“空”。
+export function renderInventory(barEl, state, onSelect) {
+  barEl.innerHTML = '';
+  for (let i = 0; i < 2; i++) {
+    const id = state.inventory[i];
     const slot = document.createElement('button');
-    slot.className = 'slot';
     slot.type = 'button';
-    slot.setAttribute('aria-label', def.name);
-    slot.title = def.note;
-    const icon = document.createElement('canvas');
-    icon.width = 64;
-    icon.height = 64;
-    icon.className = 'slot-icon';
-    const label = document.createElement('span');
-    label.className = 'slot-label';
-    label.textContent = def.name;
-    slot.append(icon, label);
-    slot.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      onPick(key);
-    });
-    stripEl.appendChild(slot);
-    slots[key] = { slot, icon, label };
+    slot.dataset.index = String(i);
+    slot.className = 'slot' + (id && state.selected === id ? ' selected' : '');
+    slot.setAttribute('aria-label', id ? ITEMS[id].name : `物品槽 ${i + 1}（空）`);
+    if (!id) slot.disabled = true; // 空格子不可点，也不会抢键盘焦点
+    if (id) {
+      const icon = document.createElement('canvas');
+      icon.width = 56;
+      icon.height = 56;
+      const ictx = icon.getContext('2d');
+      if (id === 'oil') drawOilIcon(ictx, 56);
+      else if (id === 'key') drawKeyIcon(ictx, 56);
+      slot.appendChild(icon);
+      const label = document.createElement('span');
+      label.className = 'slot-label';
+      label.textContent = ITEMS[id].name;
+      slot.appendChild(label);
+      slot.title = ITEMS[id].hint;
+    } else {
+      slot.title = '空';
+      const label = document.createElement('span');
+      label.className = 'slot-label empty';
+      label.textContent = '空';
+      slot.appendChild(label);
+    }
+    slot.addEventListener('click', () => onSelect(i));
+    barEl.appendChild(slot);
   }
+}
 
-  return {
-    refresh(g) {
-      for (const key of ['oil', 'key']) {
-        const { slot, icon, label } = slots[key];
-        const held = key === 'oil' ? g.oil : g.key;
-        const selected = g.chosen === key;
-        slot.classList.toggle('held', held);
-        slot.classList.toggle('selected', selected && held);
-        slot.disabled = !held;
-        label.textContent = held ? BELONGINGS[key].name : '— empty —';
-        if (held) drawItemIcon(icon, key);
-        else drawEmptySlot(icon);
-      }
-    },
-  };
+// 选物品：再点一次放下；空格子点不中。
+export function selectSlot(state, index) {
+  const id = state.inventory[index];
+  if (!id) return false;
+  state.selected = state.selected === id ? null : id;
+  return true;
 }

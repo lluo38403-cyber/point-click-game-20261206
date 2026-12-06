@@ -1,244 +1,264 @@
-// Boot and the one loop: one file, one job. It wires the world, the painter, the
-// input, the dialogue bar, the inventory strip and the sounds together, and
-// advances Mira in fixed 1/60 s steps — walking first, acting the moment she
-// arrives.
-//
-// ?shot=start|talk|use|win stages a scene for a screenshot and sets
-// window.__shotReady; ?selftest=1 plays the puzzle through and writes
-// window.__selftest. The title screen waits for a click; the win screen tallies
-// time and clicks and offers a fresh game.
+// main.js — 游戏入口模块。
+// 启动、每秒 60 步的固定步进循环（先走路、再执行动作）、遮罩按钮接线。
+// 调试地址参数：?selftest=1 跑自检并在标题显示通过/失败；
+// ?shot=<场景名> 直接摆拍该场景（opening / dialogue / use / win）。
 
-import { FLOOR_Y0, FLOOR_Y1, HINT_MS, WALK_PX_S } from './config.js';
-import { applyUse, maybeWin, newGame, openingLines, secondsPlayed } from './world.js';
-import { createPainter } from './render.js';
-import { bindInput } from './input.js';
-import { createTalker } from './dialogue.js';
-import { createStrip } from './inventory.js';
-import { createSfx } from './audio.js';
-import { freshTestGame, runSelfTest, stageScene } from './shots.js';
-
-const params = new URLSearchParams(window.location.search);
-const shotName = params.get('shot');
-const selftest = params.get('selftest') === '1';
+import { CANVAS_W, CANVAS_H, WALK_SPEED, INTERACT_RADIUS } from './config.js';
+import { createGame, interact, availableHotspots, openingLines, elapsedSeconds } from './world.js';
+import { drawScene } from './render.js';
+import { hitHotspot, clampPoint, bindKeyboard } from './input.js';
+import { DialogueBox } from './dialogue.js';
+import { renderInventory, selectSlot } from './inventory.js';
+import { play, setMuted, ensureAudio } from './audio.js';
+import { stageShot, runSelftest } from './shots.js';
 
 const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const state = createGame();
+window.__game = state; // 调试用：控制台可直接看状态
+
+const dialogueBox = new DialogueBox(
+  document.getElementById('speaker'),
+  document.getElementById('line')
+);
+const inventoryBar = document.getElementById('inventory');
 const statusEl = document.getElementById('status');
-const titleEl = document.getElementById('title');
-const winEl = document.getElementById('win');
-const helpEl = document.getElementById('help');
-const dialogueBar = document.getElementById('dialogue');
-const speakerEl = document.getElementById('speaker');
-const dialogueText = document.getElementById('dialogue-text');
-const hintEl = document.getElementById('hint');
-const inventoryEl = document.getElementById('inventory');
-const winStats = document.getElementById('win-stats');
-const winTitle = document.getElementById('win-title');
+const titleOverlay = document.getElementById('titleOverlay');
+const helpOverlay = document.getElementById('helpOverlay');
+const winOverlay = document.getElementById('winOverlay');
 
-const g = newGame();
-const painter = createPainter(canvas);
-const sfx = createSfx();
-const talker = createTalker(speakerEl, dialogueText, dialogueBar, statusEl);
-const strip = createStrip(inventoryEl, (item) => pickItem(item));
+let lastInventorySig = '';
+let lastStatusSecond = -1;
+let winShown = false;
 
-/** The inventory strip and the top-bar labels, kept honest after every change. */
-function refreshChrome() {
-  strip.refresh(g);
-  const muteBtn = document.getElementById('mute-btn');
-  muteBtn.textContent = sfx.muted ? '🔇 Sound off' : '🔊 Sound on';
-  muteBtn.setAttribute('aria-pressed', String(!sfx.muted));
-  document.getElementById('hints-btn').textContent = g.hints ? '✦ Hints on' : '✦ Hints off';
+function inventorySignature() {
+  return `${state.inventory.join(',')}|${state.selected || ''}`;
 }
 
-/** Pick an item up, or put it back down. Only held items can be picked. */
-function pickItem(item) {
-  if (item === 'oil' && !g.oil) return;
-  if (item === 'key' && !g.key) return;
-  if (item === null) {
-    if (g.chosen === null) return;
-    g.chosen = null;
+function refreshInventory() {
+  const sig = inventorySignature();
+  if (sig === lastInventorySig) return;
+  lastInventorySig = sig;
+  renderInventory(inventoryBar, state, (index) => {
+    selectSlot(state, index);
+    refreshInventory();
+  });
+}
+
+function formatTime(totalSeconds) {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function showWin() {
+  if (winShown) return;
+  winShown = true;
+  document.getElementById('winTime').textContent = formatTime(elapsedSeconds(state));
+  document.getElementById('winClicks').textContent = String(state.clicks);
+  winOverlay.hidden = false;
+  play('win');
+}
+
+function hideOverlays() {
+  titleOverlay.hidden = true;
+  helpOverlay.hidden = true;
+}
+
+function startGame() {
+  if (state.started) return;
+  ensureAudio();
+  hideOverlays();
+  state.started = true;
+  state.startedAt = Date.now();
+  openingLines(state);
+  // 让画布拿到键盘焦点，数字键选物品立刻生效。
+  canvas.tabIndex = 0;
+  canvas.focus();
+}
+
+// 走到走近点后执行的动作：按结果播不同的音效。
+function doAction(hotspotId) {
+  const wasLit = state.lanternLit;
+  const wasOpen = state.doorOpen;
+  const hadOil = state.hasOil;
+  const hadKey = state.hasKey;
+  const result = interact(state, hotspotId);
+  if (hotspotId === 'cupboard' && !hadOil && state.hasOil) play('pickup');
+  else if (hotspotId === 'cat' && state.catPetted) play('meow');
+  else if (hotspotId === 'droppedKey' && !hadKey && state.hasKey) play('pickup');
+  else if (hotspotId === 'lantern' && !wasLit && state.lanternLit) play('light');
+  else if (hotspotId === 'door' && !wasOpen && state.doorOpen) play('door');
+  else if (result && result.ok === false) play('refuse');
+  refreshInventory();
+  if (state.won) showWin();
+}
+
+// 固定步进：先走路，走到了再执行挂起的动作。
+function stepMove(dt) {
+  const m = state.mira;
+  const dx = m.tx - m.x;
+  const dy = m.ty - m.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 3) {
+    m.x = m.tx;
+    m.y = m.ty;
+    m.moving = false;
+    if (state.pendingAction) {
+      const action = state.pendingAction;
+      state.pendingAction = null;
+      doAction(action);
+    }
+    return;
+  }
+  const nx = (dx / dist) * WALK_SPEED * dt;
+  const ny = (dy / dist) * WALK_SPEED * dt;
+  m.x += Math.abs(nx) > Math.abs(dx) ? dx : nx;
+  m.y += Math.abs(ny) > Math.abs(dy) ? dy : ny;
+  m.face = dx >= 0 ? 1 : -1;
+  m.moving = true;
+  m.stepTimer += dt;
+  if (m.stepTimer > 0.38) {
+    m.stepTimer = 0;
+    play('footstep');
+  }
+}
+
+// 画布点按：点中热点先走过去再互动；点地板只走路。
+canvas.addEventListener('pointerdown', (e) => {
+  if (!state.started || state.won) return;
+  ensureAudio();
+  state.clicks += 1;
+  const rect = canvas.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) * canvas.width) / rect.width;
+  const y = ((e.clientY - rect.top) * canvas.height) / rect.height;
+  const hot = hitHotspot(x, y, availableHotspots(state));
+  if (hot) {
+    state.mira.tx = hot.walkX;
+    state.mira.ty = hot.walkY;
+    state.pendingAction = hot.id;
+    // 已经站在走近点附近：不用等走路，直接互动。
+    const d = Math.hypot(hot.walkX - state.mira.x, hot.walkY - state.mira.y);
+    if (d <= INTERACT_RADIUS) {
+      state.mira.x = hot.walkX;
+      state.mira.y = hot.walkY;
+      state.pendingAction = null;
+      doAction(hot.id);
+    }
   } else {
-    g.chosen = g.chosen === item ? null : item;
+    const p = clampPoint(x, y);
+    state.mira.tx = p.x;
+    state.mira.ty = p.y;
+    state.pendingAction = null;
   }
-  sfx.play('click');
-  refreshChrome();
-}
+});
 
-/** Show a one-line hint above the dialogue bar for a few seconds. */
-function showTip(text) {
-  hintEl.textContent = text;
-  hintEl.classList.add('show');
-  g.tipUntil = performance.now() + HINT_MS;
-}
+// 点对话栏快进台词。
+document.getElementById('dialogue').addEventListener('click', () => {
+  dialogueBox.skip();
+});
 
-/** Run one action's outcome: sounds, lines, the win check, the chrome. */
-function resolveAction(result) {
-  sfx.play(result.sfx);
-  if (result.lines.length > 0) talker.say(result.lines);
-  g.chosen = null;
-  if (maybeWin(g)) {
-    sfx.play('win');
-    showWinPanel();
-  }
-  refreshChrome();
+// 顶部栏：提示开关、静音、帮助。
+document.getElementById('hintToggle').addEventListener('change', (e) => {
+  state.hintsOn = e.target.checked;
+});
+const muteBtn = document.getElementById('muteBtn');
+function toggleMute() {
+  setMuted(!state.muted);
+  state.muted = !state.muted;
+  muteBtn.textContent = state.muted ? '取消静音' : '静音';
+  muteBtn.setAttribute('aria-pressed', String(state.muted));
 }
+muteBtn.addEventListener('click', toggleMute);
+document.getElementById('helpBtn').addEventListener('click', () => {
+  helpOverlay.hidden = false;
+});
+document.getElementById('closeHelpBtn').addEventListener('click', () => {
+  helpOverlay.hidden = true;
+});
+document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('againBtn').addEventListener('click', () => {
+  window.location.reload();
+});
 
-/** Mira walks to (x, y); when she arrives, `then` fires (a use, or nothing). */
-function walkTo(x, y, then) {
-  g.destination = {
-    x,
-    y: Math.max(FLOOR_Y0, Math.min(FLOOR_Y1, y)),
-    then,
-  };
-  g.mira.moving = true;
-  g.mira.dir = x >= g.mira.x ? 1 : -1;
-}
-
-bindInput(canvas, g, {
-  onHover: () => {},
-  onWalkTo: (x, y, then) => {
-    sfx.unlock();
-    walkTo(x, y, then);
+// 键盘：数字 1/2 选物品，Esc 先关帮助、否则放下物品，
+// H 开关帮助，M 静音，回车/空格在标题屏开始。
+bindKeyboard({
+  selectSlot(index) {
+    if (!state.started) return;
+    selectSlot(state, index);
+    refreshInventory();
   },
-  onPick: (item) => pickItem(item),
-  onHelp: () => helpEl.classList.toggle('hidden'),
-  onMute: () => {
-    sfx.toggleMute();
-    refreshChrome();
+  escape() {
+    if (!helpOverlay.hidden) {
+      helpOverlay.hidden = true;
+      return;
+    }
+    if (state.selected) {
+      state.selected = null;
+      refreshInventory();
+    }
+  },
+  toggleHelp() {
+    helpOverlay.hidden = !helpOverlay.hidden;
+  },
+  toggleMute() {
+    toggleMute();
+  },
+  confirm() {
+    if (!state.started) startGame();
   },
 });
 
-// ---- overlays ---------------------------------------------------------------------
-function showWinPanel() {
-  const secs = secondsPlayed(g);
-  const mins = Math.floor(secs / 60);
-  const rest = secs % 60;
-  winTitle.textContent = 'The beam is lit — the Wren is safe!';
-  winStats.textContent = `Mira lit the lantern and opened the stairs in ${mins}:${String(rest).padStart(2, '0')} ` +
-    `and ${g.taps} clicks, with a little help from a cat.`;
-  winEl.classList.remove('hidden');
-}
-
-function dismissTitle() {
-  if (g.phase !== 'title') return;
-  sfx.unlock();
-  sfx.play('pickup');
-  g.phase = 'play';
-  g.beganAt = Date.now();
-  titleEl.classList.add('hidden');
-  talker.say(openingLines());
-  showTip('Click the floor to walk. Click something shiny to use it.');
-  refreshChrome();
-}
-
-titleEl.addEventListener('click', dismissTitle);
-document.getElementById('begin-btn').addEventListener('click', (ev) => {
-  ev.stopPropagation();
-  dismissTitle();
-});
-// Enter or Space on the title screen starts the game too, for keyboard players.
-document.addEventListener('keydown', (ev) => {
-  if (g.phase !== 'title') return;
-  if (ev.key === 'Enter' || ev.key === ' ') {
-    ev.preventDefault();
-    dismissTitle();
-  }
-});
-document.getElementById('again-btn').addEventListener('click', () => {
-  window.location.search = '';
-});
-document.getElementById('help-btn').addEventListener('click', (ev) => {
-  ev.stopPropagation();
-  sfx.unlock();
-  helpEl.classList.toggle('hidden');
-});
-document.getElementById('close-help').addEventListener('click', () => helpEl.classList.add('hidden'));
-document.getElementById('hints-btn').addEventListener('click', (ev) => {
-  ev.stopPropagation();
-  g.hints = !g.hints;
-  refreshChrome();
-});
-document.getElementById('mute-btn').addEventListener('click', (ev) => {
-  ev.stopPropagation();
-  sfx.unlock();
-  sfx.toggleMute();
-  refreshChrome();
-});
-dialogueBar.addEventListener('click', () => talker.poke());
-
-// ---- the loop ------------------------------------------------------------------------
+// 主循环：固定步进 1/60 秒走路 + 每帧渲染；对话用真实帧间隔推进。
 const STEP = 1 / 60;
-let last = performance.now();
-let acc = 0;
-
-function step(dt) {
-  // Walking: ease toward the destination; arrive, then act at once.
-  if (g.destination) {
-    const m = g.mira;
-    const dx = g.destination.x - m.x;
-    const dy = g.destination.y - m.y;
-    const dist = Math.hypot(dx, dy);
-    const move = WALK_PX_S * dt;
-    if (dist <= Math.max(move, 6)) {
-      m.x = g.destination.x;
-      m.y = g.destination.y;
-      m.moving = false;
-      const then = g.destination.then;
-      g.destination = null;
-      if (then && then.kind === 'use') {
-        resolveAction(applyUse(g, then.id, then.item ?? null));
-      }
-    } else {
-      m.x += (dx / dist) * move;
-      m.y += (dy / dist) * move;
-      m.dir = dx >= 0 ? 1 : -1;
-      m.moving = true;
+let lastTime = performance.now();
+let accumulator = 0;
+function frame(now) {
+  const frameDt = Math.min(0.1, (now - lastTime) / 1000); // 切后台回来不跳变
+  lastTime = now;
+  if (state.started && !state.won) {
+    accumulator += frameDt;
+    while (accumulator >= STEP) {
+      stepMove(STEP);
+      accumulator -= STEP;
     }
   }
-  if (g.tipUntil && performance.now() > g.tipUntil) {
-    hintEl.classList.remove('show');
-    g.tipUntil = 0;
+  dialogueBox.pump(state);
+  dialogueBox.update(frameDt);
+  refreshInventory();
+  const sec = elapsedSeconds(state);
+  if (sec !== lastStatusSecond) {
+    lastStatusSecond = sec;
+    statusEl.textContent = state.started
+      ? `已用 ${formatTime(sec)} · 点击 ${state.clicks} 次 · 点物品与 Mira 互动，H 打开帮助，M 静音`
+      : '点“开始”进入阁楼。';
   }
-}
-
-function frame(now) {
-  const dtMs = Math.min(250, now - last);
-  last = now;
-  acc += dtMs / 1000;
-  while (acc >= STEP) {
-    step(STEP);
-    acc -= STEP;
-  }
-  talker.update(now);
-  painter.paint(g, now, { frozen: Boolean(shotName) });
-  if (!shotName && !selftest) requestAnimationFrame(frame);
-}
-
-// ---- staged shots and the self-test -----------------------------------------------------
-if (selftest) {
-  const report = runSelfTest(freshTestGame(), applyUse, maybeWin);
-  window.__selftest = report;
-  document.title = report.pass ? 'SELFTEST PASS' : 'SELFTEST FAIL';
-  const pre = document.createElement('pre');
-  pre.id = 'selftest';
-  pre.textContent = report.log.join('\n');
-  document.body.appendChild(pre);
-  painter.paint(g, 1200, { frozen: true });
-} else if (shotName) {
-  // A staged scene is already playing: the title never shows in a screenshot.
-  titleEl.classList.add('hidden');
-  helpEl.classList.add('hidden');
-  stageScene(shotName, g, talker);
-  if (shotName === 'win') showWinPanel();
-  refreshChrome();
-  // Paint twice (fonts, layout), fast-forward the typewriter to the last queued
-  // line, and announce readiness for the screenshot.
-  painter.paint(g, 1200, { frozen: true });
-  requestAnimationFrame(() => {
-    for (let i = 0; i < 400; i += 1) talker.update(1200 + i * 100);
-    painter.paint(g, 1200, { frozen: true });
-    window.__shotReady = true;
-  });
-} else {
-  refreshChrome();
+  drawScene(ctx, state, now);
   requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// 调试地址参数：?selftest=1 / ?shot=<场景名>
+const params = new URLSearchParams(window.location.search);
+if (params.get('selftest') === '1') {
+  const result = runSelftest();
+  const passed = result.results.filter((r) => r.ok).length;
+  const total = result.results.length;
+  const el = document.getElementById('selftestResult');
+  el.textContent = result.pass
+    ? `自检通过 ${passed}/${total}`
+    : `自检失败 ${passed}/${total}`;
+  el.hidden = false;
+  window.__selftest = result;
+  document.title = result.pass ? '自检通过 · The Last Lantern' : '自检失败 · The Last Lantern';
+}
+const shotName = params.get('shot');
+if (shotName) {
+  if (stageShot(state, shotName)) {
+    hideOverlays();
+    state.started = true;
+    if (state.startedAt === 0) state.startedAt = Date.now();
+    if (state.won) showWin();
+  }
 }

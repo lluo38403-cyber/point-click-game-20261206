@@ -1,230 +1,233 @@
-// The Last Lantern — the world: what is true, what Mira carries, what happens.
-//
-// One file, one job: every rule of the little puzzle lives here as plain data and
-// small functions, so the painter and the input code never decide the story.
-//
-// The puzzle in one line: oil the lantern, light it on its own flint wheel, and
-// open the stair door with the brass key — but the key sits on the high shelf, and
-// only Brine the cat can reach it. Brine remembers being petted, and says so.
+// world.js — 游戏状态与全部解谜规则、对话文本。
+// 纯逻辑模块：不碰 DOM、不碰 Canvas、不碰音频，
+// 自检（shots.js）直接在 Node 里调用这些函数就能跑。
 
-import { SPOTS } from './config.js';
+import { HOTSPOTS, ITEMS, MAX_DIALOGUE_QUEUE } from './config.js';
 
-/** A fresh game. Nothing is read from storage: every run starts alike. */
-export function newGame() {
+export const LINES = {
+  opening: [
+    ['Mira', '暴风雨就要来了，灯塔的大灯却在今晚熄了。'],
+    ['Mira', 'Wren 号正在海上摸索靠岸，我得把灯重新点亮。'],
+    ['Mira', '先找找灯油——橱柜里好像有一壶。'],
+  ],
+  win: [
+    ['Mira', '灯光穿过风暴，Wren 号平安靠岸了。今晚，灯塔又亮了。'],
+  ],
+};
+
+export function createGame() {
   return {
-    phase: 'title', // title | play | win
-    mira: { x: 500, y: 540, dir: 1, moving: false },
-    destination: null, // {x, y, then: {kind, id, item} | null}
-    oil: false,
-    key: false,
-    dropped: false, // the brass key has been knocked off the shelf
-    cupboard: false, // the cupboard stands open
-    filled: false, // the lantern has oil in it
-    lit: false, // the lantern is burning
-    door: false, // the stair door stands open
-    petted: false, // Brine has been petted at least once
-    petCount: 0, // how many times Brine has been petted since the first
+    mira: { x: 640, y: 470, tx: 640, ty: 470, moving: false, face: 1, stepTimer: 0 },
+    pendingAction: null, // 走到走近点后要执行的热点 id
+    inventory: [], // 物品 id 数组，最多两格：['oil', 'key']
+    selected: null, // 当前选中的物品 id
+    hasOil: false,
+    hasKey: false,
+    lanternFueled: false,
+    lanternLit: false,
+    doorOpen: false,
+    catPetted: false,
+    keyDropped: false,
+    keyTaken: false,
     won: false,
-    taps: 0,
-    beganAt: 0, // ms, set when the title is dismissed
-    endedAt: 0,
-    hover: null, // id of the spot under the mouse, or null
-    chosen: null, // 'oil' | 'key' | null — the selected inventory item
-    hints: true, // sparkle markers over usable spots
-    tip: '',
-    tipUntil: 0,
+    started: false,
+    startedAt: 0,
+    clicks: 0,
+    dialogue: [], // { speaker, text } 队列，交给 dialogue.js 逐行打出
+    hintsOn: true,
+    muted: false,
   };
 }
 
-/** The spots the player can actually click right now (the key hides until it drops). */
-export function usableSpots(g) {
-  return SPOTS.filter((s) => !s.visibleWhen || g[s.visibleWhen]);
+export function hasItem(state, itemId) {
+  return state.inventory.indexOf(itemId) !== -1;
 }
 
-/** The two inventory slots, in order, with what each one holds right now. */
-export function packSlots(g) {
-  return [
-    { item: 'oil', held: g.oil },
-    { item: 'key', held: g.key },
-  ];
-}
-
-/** One dialogue line: who says it, and the words. The cat speaks in captions. */
-export function sayLine(who, text) {
-  return { speaker: who, text };
-}
-
-/** What Brine says on later pets — he cycles them, and never repeats the first meow. */
-const PET_LINES = [
-  'Brine purrs like a tiny engine, then pretends he did you no favour at all.',
-  'Brine has decided the rug is his, the attic is his, and you are his.',
-  'Brine blinks slowly at you. In cat, that is a sonnet.',
-];
-
-/**
- * What happens when Mira reaches a spot and uses it — or uses a chosen item on it.
- * Returns { lines, sfx }: lines go to the dialogue bar, sfx names a sound.
- * Using an item on the wrong thing is always a gentle refusal, never a dead end.
- */
-export function applyUse(g, spotId, item) {
-  const lines = [];
-  let sfx = 'click';
-
-  // --- Using a carried item on a spot ----------------------------------------
-  if (item === 'oil') {
-    if (spotId === 'lantern') {
-      if (g.filled) {
-        lines.push(sayLine('Mira', 'Already full to the brim. The wick is drinking it in.'));
-      } else {
-        g.filled = true;
-        sfx = 'pour';
-        lines.push(sayLine('Mira', 'Oil in, wick trimmed. One strike of the flint wheel and she’ll burn.'));
-      }
-      return { lines, sfx };
-    }
-    lines.push(sayLine('Mira', 'Oil belongs in the lantern, not on that. The attic has standards.'));
-    return { lines, sfx: 'deny' };
+// 说一句话进队列；超过上限时丢掉最老的一行，永远保留最新台词。
+export function say(state, speaker, text) {
+  state.dialogue.push({ speaker, text });
+  while (state.dialogue.length > MAX_DIALOGUE_QUEUE) {
+    state.dialogue.shift();
   }
-  if (item === 'key') {
-    if (spotId === 'door') {
-      if (g.door) {
-        lines.push(sayLine('Mira', 'Already open — the stairs are waiting.'));
-      } else {
-        g.door = true;
-        sfx = 'creak';
-        lines.push(sayLine('Mira', 'The brass key turns like it was made for this door. Because it was.'));
-        if (!g.lit) {
-          lines.push(sayLine('Mira', 'But the lantern is still dark. Light first — the Wren needs the beam, not just an open door.'));
-        }
-      }
-      return { lines, sfx };
+}
+
+export function openingLines(state) {
+  for (const [speaker, text] of LINES.opening) {
+    say(state, speaker, text);
+  }
+}
+
+// 当前能点的热点：掉在地上的钥匙只有被猫拨下来、还没捡时才出现。
+export function availableHotspots(state) {
+  return HOTSPOTS.filter((h) => {
+    if (h.id === 'droppedKey') return state.keyDropped && !state.keyTaken;
+    return true;
+  });
+}
+
+export function elapsedSeconds(state) {
+  if (!state.startedAt) return 0;
+  return Math.max(0, Math.floor((Date.now() - state.startedAt) / 1000));
+}
+
+// 胜利条件：楼梯门打开（钥匙开门即胜利）。
+export function checkWin(state) {
+  if (state.doorOpen) state.won = true;
+  return state.won;
+}
+
+// 拿着某件物品点某个热点。返回 { ok }，ok 为 false 表示被拒绝。
+// 未知物品 id 直接拒绝，防调用方传错。
+export function useItem(state, itemId, hotspotId) {
+  if (!ITEMS[itemId]) {
+    say(state, 'Mira', '我手里没有这样东西。');
+    return { ok: false };
+  }
+  if (itemId === 'oil' && hotspotId === 'lantern') {
+    if (!hasItem(state, 'oil')) {
+      say(state, 'Mira', '我手里没有油壶。');
+      return { ok: false };
     }
-    lines.push(sayLine('Mira', 'That key opens one door in this house, and this isn’t it.'));
-    return { lines, sfx: 'deny' };
+    if (state.lanternFueled) {
+      say(state, 'Mira', '灯里已经加过油了。');
+      return { ok: false };
+    }
+    state.lanternFueled = true;
+    say(state, 'Mira', '油加好了，现在可以点灯了。');
+    return { ok: true };
   }
 
-  // --- Plain clicks ------------------------------------------------------------
-  switch (spotId) {
-    case 'lantern': {
-      if (g.lit) {
-        lines.push(sayLine('Mira', 'There she burns — warm as a hearth, bright as a promise. Now the door.'));
-      } else if (g.filled) {
-        g.lit = true;
-        sfx = 'strike';
-        lines.push(sayLine('Mira', 'The flint wheel catches — and the storm lantern wakes up, gold as sunrise.'));
-        lines.push(sayLine('Mira', 'The beam is ready. Now the door, before the Wren reaches the rocks.'));
-      } else {
-        lines.push(sayLine('Mira', 'The storm lantern. Bone dry — the wick hasn’t tasted oil in a month.'));
-        lines.push(sayLine('Mira', 'Grandmother kept the oil in the cupboard. If the mice left any.'));
-      }
-      break;
+  if (itemId === 'key' && hotspotId === 'door') {
+    if (!hasItem(state, 'key')) {
+      say(state, 'Mira', '我手里没有钥匙。');
+      return { ok: false };
     }
-    case 'window': {
-      if (g.lit) {
-        lines.push(sayLine('Mira', 'The beam cuts the dark like a knife through butter. The Wren will see us now.'));
-      } else {
-        lines.push(sayLine('Mira', 'The sea is black as ink. Somewhere out there, the Wren is feeling for the shore.'));
-      }
-      break;
+    if (state.doorOpen) {
+      say(state, 'Mira', '门已经开了。');
+      return { ok: false };
     }
+    state.doorOpen = true;
+    state.won = true;
+    say(state, 'Mira', '门开了！上楼去点亮大灯，Wren 号就能靠岸了。');
+    for (const [speaker, text] of LINES.win) {
+      say(state, speaker, text);
+    }
+    return { ok: true };
+  }
+
+  // 用错物品的拒绝台词：每种错配尽量给一句贴切的。
+  const refusals = {
+    'oil:door': '油可打不开门锁。',
+    'oil:cupboard': '橱柜里不需要加油。',
+    'oil:cat': 'Brine 才不喝灯油呢。',
+    'oil:window': '往窗外倒油有什么用？',
+    'oil:stove': '炉子有柴火，不用灯油。',
+    'oil:rug': '油会弄脏祖母的地毯。',
+    'oil:shelf': '架子不需要油。',
+    'key:lantern': '钥匙点不着灯。',
+    'key:cupboard': '橱柜没上锁，不用钥匙。',
+    'key:cat': 'Brine 不需要钥匙。',
+    'key:window': '窗户没锁。',
+    'key:stove': '炉子不用钥匙开。',
+    'key:rug': '钥匙又不在地毯下面。',
+    'key:shelf': '钥匙已经不在架子上了。',
+  };
+  say(state, 'Mira', refusals[`${itemId}:${hotspotId}`] || '这样用不对。');
+  return { ok: false };
+}
+
+// 不拿物品直接点热点。选中物品时走 useItem，成功后放下物品。
+export function interact(state, hotspotId) {
+  if (state.selected) {
+    const result = useItem(state, state.selected, hotspotId);
+    if (result.ok) state.selected = null;
+    return result;
+  }
+
+  switch (hotspotId) {
     case 'cupboard': {
-      if (!g.cupboard) {
-        g.cupboard = true;
-        g.oil = true;
-        sfx = 'pickup';
-        lines.push(sayLine('Mira', 'There — Grandmother’s oil can, behind the jam pots. Still half full.'));
-        lines.push(sayLine('Mira', 'Oil can in the bag. The lantern is thirsty.'));
-      } else {
-        lines.push(sayLine('Mira', 'Empty but for dust and one very smug mouse.'));
+      if (!state.hasOil) {
+        state.hasOil = true;
+        state.inventory.push('oil');
+        say(state, 'Mira', '找到一壶灯油，正好给风暴灯用。');
+        return { ok: true };
       }
-      break;
+      say(state, 'Mira', '橱柜里只剩些旧绳子和空罐子了。');
+      return { ok: true };
     }
     case 'cat': {
-      if (!g.petted) {
-        g.petted = true;
-        g.dropped = true;
-        sfx = 'purr';
-        lines.push(sayLine('Brine', 'Mrrp.'));
-        lines.push(sayLine('Mira', 'You knew where the key was all along, didn’t you, you furry little traitor?'));
-        lines.push(sayLine('Mira', 'Brine leaps to the shelf — and the brass key comes clattering down!'));
-      } else {
-        lines.push(sayLine('Mira', PET_LINES[g.petCount % PET_LINES.length]));
-        g.petCount += 1;
+      if (!state.catPetted) {
+        state.catPetted = true;
+        state.keyDropped = true;
+        say(state, 'Brine', '喵——');
+        say(state, 'Mira', '好孩子……咦！你把架子上的钥匙拨下来了！');
+        return { ok: true };
       }
-      break;
+      say(state, 'Brine', '呼噜……（Brine 打了个哈欠，又睡着了。）');
+      return { ok: true };
     }
     case 'shelf': {
-      if (g.dropped) {
-        lines.push(sayLine('Mira', 'The key is gone from here — thanks to a cat with no respect for gravity.'));
+      if (!state.catPetted) {
+        say(state, 'Mira', '钥匙在高架子上，太高了，我够不着。');
+      } else if (state.keyDropped && !state.keyTaken) {
+        say(state, 'Mira', '钥匙已经掉在地上了。');
       } else {
-        lines.push(sayLine('Mira', 'The top shelf. Far too high — unless I grow six inches, or find a ladder with ambitions.'));
-        lines.push(sayLine('Mira', 'Something brass glints up there, just out of reach.'));
+        say(state, 'Mira', '架子上只剩几本旧航海日志。');
       }
-      break;
+      return { ok: true };
     }
-    case 'key': {
-      if (g.key) {
-        // The key spot stays clickable while it lies on the floor; once it is
-        // in the bag, clicking the empty floorboards says so instead of
-        // replaying the pickup line.
-        lines.push(sayLine('Mira', 'Already in the bag. Cold, heavy, and mine.'));
-        break;
+    case 'droppedKey': {
+      if (state.keyDropped && !state.keyTaken) {
+        state.keyTaken = true;
+        state.hasKey = true;
+        state.inventory.push('key');
+        say(state, 'Mira', '拿到黄铜钥匙了，楼梯门就靠它了。');
+        return { ok: true };
       }
-      g.key = true;
-      sfx = 'pickup';
-      lines.push(sayLine('Mira', 'The brass key! Cold, heavy, and exactly where Brine left it. Good cat. Mostly.'));
-      break;
+      return { ok: false };
     }
-    case 'rug': {
-      lines.push(sayLine('Mira', 'Grandmother’s rug. Every thread of it remembers her feet.'));
-      break;
-    }
-    case 'stove': {
-      lines.push(sayLine('Mira', 'The stove ticks as it cools. Its embers could light a candle —'));
-      lines.push(sayLine('Mira', '— but the lantern has its own flint wheel. It only needs oil first.'));
-      break;
+    case 'lantern': {
+      if (!state.lanternFueled) {
+        say(state, 'Mira', '灯壶是空的，点不着。得先给它加油。');
+        return { ok: true };
+      }
+      if (!state.lanternLit) {
+        state.lanternLit = true;
+        say(state, 'Mira', '亮了！暖黄的光又回来了。');
+        return { ok: true };
+      }
+      say(state, 'Mira', '灯亮着，暖暖的。');
+      return { ok: true };
     }
     case 'door': {
-      if (g.door) {
-        if (g.lit) {
-          lines.push(sayLine('Mira', 'Up the stairs, lantern high. The beam finds the sea —'));
-        } else {
-          lines.push(sayLine('Mira', 'The stairs are open, but the lantern is dark. Light it first.'));
-        }
-      } else {
-        sfx = 'rattle';
-        lines.push(sayLine('Mira', 'Locked. The stair door only answers to the brass key, and the brass key is… somewhere.'));
+      if (state.doorOpen) {
+        say(state, 'Mira', '门已经开了，上楼去点亮大灯。');
+        return { ok: true };
       }
-      break;
+      say(state, 'Mira', '门锁着，得用黄铜钥匙才打得开。');
+      return { ok: true };
+    }
+    case 'window': {
+      say(
+        state,
+        'Mira',
+        state.lanternLit
+          ? '海面上有光在晃——是 Wren 号吗？'
+          : '海面黑沉沉的，Wren 号还在雾里摸索。'
+      );
+      return { ok: true };
+    }
+    case 'stove': {
+      say(state, 'Mira', '小炉子还温着，今晚就靠它取暖了。');
+      return { ok: true };
+    }
+    case 'rug': {
+      say(state, 'Mira', '祖母织的地毯，Brine 最喜欢睡在上面。');
+      return { ok: true };
     }
     default:
-      lines.push(sayLine('Mira', 'Nothing to do with that — for now.'));
+      return { ok: false };
   }
-  return { lines, sfx };
 }
 
-/** The win check runs after every action: a lit lantern plus an open door wins. */
-export function maybeWin(g) {
-  if (!g.won && g.lit && g.door) {
-    g.won = true;
-    g.endedAt = Date.now();
-    g.phase = 'win';
-    return true;
-  }
-  return false;
-}
-
-/** Whole seconds since the title was dismissed, for the win screen's tally. */
-export function secondsPlayed(g) {
-  if (!g.beganAt) return 0;
-  const end = g.endedAt || Date.now();
-  return Math.max(0, Math.round((end - g.beganAt) / 1000));
-}
-
-/** The opening lines, spoken when the title is dismissed. */
-export function openingLines() {
-  return [
-    sayLine('Mira', 'The Wren is due before midnight, and the great light is dark.'),
-    sayLine('Mira', 'Oil, key, flame — in that order, if the attic cooperates.'),
-  ];
-}
+export { ITEMS };

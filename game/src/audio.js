@@ -1,101 +1,100 @@
-// Sound, synthesised, never downloaded: one file, one job. Every effect is a few
-// oscillators and a gain envelope through the Web Audio API, so the game ships zero
-// audio files and still clicks, pours, purrs and creaks. Nothing plays before the
-// player's first gesture, and M or the speaker button silences it all.
+// audio.js — Web Audio 合成音效，无音频文件。
+// 乐谱表：每条音色由频率、时长、波形、滑音、延迟、音量描述。
+// 首次交互时才创建 AudioContext（浏览器要求用户手势后才能发声）。
 
-/**
- * All effects, each a small score: a list of tones.
- * {hz} start frequency, {len} seconds, {wave} oscillator shape,
- * {glide} end frequency (optional), {delay} start offset in seconds (optional).
- */
-const SCORES = {
-  click: [{ hz: 660, len: 0.06, wave: 'triangle', glide: 520 }],
-  deny: [{ hz: 180, len: 0.12, wave: 'square', glide: 140 }],
-  pickup: [
-    { hz: 523, len: 0.09, wave: 'sine' },
-    { hz: 784, len: 0.14, wave: 'sine', delay: 0.07 },
-  ],
-  pour: [
-    { hz: 300, len: 0.5, wave: 'sine', glide: 180 },
-    { hz: 90, len: 0.5, wave: 'triangle', delay: 0.05 },
-  ],
-  strike: [
-    { hz: 1400, len: 0.05, wave: 'sawtooth', glide: 900 },
-    { hz: 392, len: 0.4, wave: 'sine', delay: 0.08 },
-    { hz: 523, len: 0.5, wave: 'sine', delay: 0.16 },
-  ],
-  creak: [{ hz: 120, len: 0.7, wave: 'sawtooth', glide: 70 }],
-  rattle: [
-    { hz: 220, len: 0.06, wave: 'square' },
-    { hz: 220, len: 0.06, wave: 'square', delay: 0.1 },
-  ],
-  purr: [
-    { hz: 55, len: 0.5, wave: 'sine' },
-    { hz: 82, len: 0.5, wave: 'sine', delay: 0.1 },
-  ],
-  // A soft footstep: short, low, quiet — one per stride, never a thud.
-  step: [{ hz: 140, len: 0.05, wave: 'sine', glide: 90 }],
+let audioCtx = null;
+let muted = false;
+let masterGain = null;
+
+export const SCORE = {
+  footstep: { freq: 150, dur: 0.07, type: 'triangle', slide: -50, gain: 0.1 },
+  pickup: { freq: 620, dur: 0.14, type: 'sine', slide: 260, gain: 0.18 },
+  light: { freq: 320, dur: 0.5, type: 'sine', slide: 320, gain: 0.18 },
+  door: { freq: 120, dur: 0.7, type: 'sawtooth', slide: -50, gain: 0.1 },
+  refuse: { freq: 220, dur: 0.16, type: 'square', slide: -70, gain: 0.06 },
+  meow: { freq: 520, dur: 0.3, type: 'sine', slide: 180, gain: 0.12 },
+  // 胜利小调：C 大调上行，523 / 659 / 784 / 1046
   win: [
-    { hz: 523, len: 0.18, wave: 'sine' },
-    { hz: 659, len: 0.18, wave: 'sine', delay: 0.14 },
-    { hz: 784, len: 0.18, wave: 'sine', delay: 0.28 },
-    { hz: 1047, len: 0.5, wave: 'sine', delay: 0.42 },
+    { freq: 523.25, dur: 0.22, type: 'sine', slide: 0, delay: 0, gain: 0.18 },
+    { freq: 659.25, dur: 0.22, type: 'sine', slide: 0, delay: 0.2, gain: 0.18 },
+    { freq: 783.99, dur: 0.22, type: 'sine', slide: 0, delay: 0.4, gain: 0.18 },
+    { freq: 1046.5, dur: 0.55, type: 'sine', slide: 0, delay: 0.6, gain: 0.2 },
   ],
 };
 
-export function createSfx() {
-  let ac = null;
-  let silenced = false;
-
-  function ensure() {
-    if (!ac) {
-      try {
-        const AC = window.AudioContext || window.webkitAudioContext;
-        ac = new AC();
-      } catch {
-        ac = null;
-      }
+export function ensureAudio() {
+  if (!audioCtx) {
+    try {
+      const Ctor = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctor();
+      masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.9;
+      masterGain.connect(audioCtx.destination);
+    } catch (err) {
+      audioCtx = null;
+      return null;
     }
-    if (ac && ac.state === 'suspended') ac.resume().catch(() => {});
-    return ac;
   }
+  if (audioCtx && audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+  return audioCtx;
+}
 
-  return {
-    /** Call on the first user gesture: browsers only allow sound after one. */
-    unlock() {
-      ensure();
-    },
-    get muted() {
-      return silenced;
-    },
-    toggleMute() {
-      silenced = !silenced;
-      return silenced;
-    },
-    play(name) {
-      if (silenced) return;
-      const ctx = ensure();
-      if (!ctx) return;
-      const tones = SCORES[name];
-      if (!tones) return;
-      const t0 = ctx.currentTime;
-      for (const tone of tones) {
-        const start = t0 + (tone.delay ?? 0);
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = tone.wave;
-        osc.frequency.setValueAtTime(tone.hz, start);
-        if (tone.glide) {
-          osc.frequency.exponentialRampToValueAtTime(Math.max(20, tone.glide), start + tone.len);
-        }
-        gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + tone.len);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + tone.len + 0.05);
-      }
-    },
-  };
+export function setMuted(m) {
+  muted = !!m;
+  if (masterGain && audioCtx) {
+    masterGain.gain.value = muted ? 0 : 0.9;
+  }
+}
+
+export function isMuted() {
+  return muted;
+}
+
+export function playTone(note) {
+  if (muted) return;
+  const ctx = ensureAudio();
+  if (!ctx || !masterGain) return;
+  const freq = note.freq || 440;
+  const dur = note.dur || 0.15;
+  const type = note.type || 'sine';
+  const slide = note.slide || 0;
+  const delay = note.delay || 0;
+  const gain = Math.min(0.25, Math.max(0.01, note.gain || 0.15));
+  const t0 = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (slide !== 0) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t0 + dur);
+  }
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g);
+  g.connect(masterGain);
+  try {
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.05);
+  } catch (err) {
+    // 极少数情况下 stop 早于 start 会抛错：停掉这个音，不影响游戏。
+    try {
+      osc.stop();
+    } catch (ignored) {
+      // 已停或未启动，无需处理
+    }
+  }
+}
+
+// 按名字播一条音效；win 是多音符小调，按延迟依次播出。
+export function play(name) {
+  const entry = SCORE[name];
+  if (!entry) return;
+  if (Array.isArray(entry)) {
+    for (const note of entry) playTone(note);
+  } else {
+    playTone(entry);
+  }
 }

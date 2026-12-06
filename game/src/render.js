@@ -1,763 +1,578 @@
-// The painter: one file, one job. Everything the eye sees is drawn here on one
-// canvas, by hand, from the palette in config.js — no image files, no fetched
-// fonts, no library. The grain, the plank joints and the dust speckles are baked
-// once from a fixed seed, so the same scene paints the same pixels every run
-// and the screenshots stay stable.
-//
-// The scene, left to right: the stair door, the little stove, the round window
-// over the sea, the rug with Brine asleep on it, the table with the storm
-// lantern, the cupboard and the high shelf. Mira walks the floor band in front
-// of it all.
+// render.js — 手绘阁楼：全部用 Canvas 2D 画，不用图片文件。
+// 墙面纹理用种子随机预生成笔触，每笔单独设透明度，保证每次打开画面一致。
 
-import { COLORS as C, FLOOR_Y0, FLOOR_Y1, STAGE_H, STAGE_W } from './config.js';
-import { between, makeRandom, PAINT_SEED, whole } from './random.js';
-import { usableSpots } from './world.js';
+import { CANVAS_W, CANVAS_H, COLORS } from './config.js';
+import { createRng } from './random.js';
+import { availableHotspots } from './world.js';
 
-/** Bake the painted texture once: plank joints, wall grain, dust speckles. */
-function bakeTexture() {
-  const rng = makeRandom(PAINT_SEED);
-  const joints = [];
-  for (let y = FLOOR_Y0 + 8; y < STAGE_H; y += 26) {
-    joints.push({
-      y,
-      cuts: [between(rng, 80, 420), between(rng, 520, 900), between(rng, 980, 1220)],
+// 墙面纹理：90 笔横向木纹，透明度逐笔不同（0.04–0.12）。
+const WALL_STROKES = (() => {
+  const rng = createRng(20261207);
+  const strokes = [];
+  for (let i = 0; i < 90; i++) {
+    strokes.push({
+      x: rng.range(0, CANVAS_W),
+      y: rng.range(0, 470),
+      len: rng.range(60, 260),
+      alpha: rng.range(0.04, 0.12),
+      w: rng.range(1, 3),
     });
   }
-  const grain = [];
-  for (let i = 0; i < 90; i += 1) {
-    grain.push({
-      x: between(rng, 0, STAGE_W),
-      y: between(rng, 0, 430),
-      len: between(rng, 18, 70),
-      a: between(rng, 0.03, 0.09),
-    });
+  return strokes;
+})();
+
+// 雨丝：24 条，位置固定、速度由时间驱动。
+const RAIN = (() => {
+  const rng = createRng(20261207);
+  const drops = [];
+  for (let i = 0; i < 24; i++) {
+    drops.push({ x: rng.range(540, 740), y: rng.range(40, 240), len: rng.range(10, 22), speed: rng.range(120, 220) });
   }
-  const dust = [];
-  for (let i = 0; i < 130; i += 1) {
-    dust.push({
-      x: between(rng, 0, STAGE_W),
-      y: between(rng, 0, STAGE_H),
-      r: between(rng, 0.6, 1.8),
-      a: between(rng, 0.04, 0.12),
-    });
+  return drops;
+})();
+
+function drawRoom(ctx) {
+  // 墙面
+  ctx.fillStyle = COLORS.wall;
+  ctx.fillRect(0, 0, CANVAS_W, 470);
+  // 木纹：逐笔设透明度
+  for (const s of WALL_STROKES) {
+    ctx.strokeStyle = `rgba(0, 0, 0, ${s.alpha.toFixed(3)})`;
+    ctx.lineWidth = s.w;
+    ctx.beginPath();
+    ctx.moveTo(s.x, s.y);
+    ctx.lineTo(s.x + s.len, s.y + 2);
+    ctx.stroke();
   }
-  return { joints, grain, dust };
+  // 墙裙
+  ctx.fillStyle = COLORS.wallDark;
+  ctx.fillRect(0, 440, CANVAS_W, 30);
+  ctx.fillStyle = COLORS.woodDark;
+  ctx.fillRect(0, 436, CANVAS_W, 4);
+  // 地板
+  ctx.fillStyle = COLORS.floor;
+  ctx.fillRect(0, 470, CANVAS_W, 130);
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+  ctx.lineWidth = 2;
+  for (let y = 490; y < CANVAS_H; y += 22) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(CANVAS_W, y);
+    ctx.stroke();
+  }
+  // 画像：灯塔旧照片
+  ctx.save();
+  ctx.fillStyle = '#1c1713';
+  ctx.fillRect(180, 60, 90, 110);
+  ctx.fillStyle = COLORS.cream;
+  ctx.fillRect(188, 68, 74, 94);
+  ctx.fillStyle = COLORS.duskSkyTop;
+  ctx.fillRect(188, 68, 74, 60);
+  ctx.fillStyle = COLORS.sea;
+  ctx.fillRect(188, 128, 74, 34);
+  ctx.fillStyle = '#e8dcc0';
+  ctx.fillRect(218, 78, 14, 50);
+  ctx.fillStyle = COLORS.warm;
+  ctx.fillRect(216, 74, 18, 8);
+  ctx.restore();
 }
 
-export function createPainter(canvas) {
-  const ctx = canvas.getContext('2d');
-  const tex = bakeTexture();
-
-  // ---- little drawing helpers ------------------------------------------------
-  function rrect(x, y, w, h, r) {
+function drawWindow(ctx, state, time) {
+  const cx = 640;
+  const cy = 140;
+  const r = 100;
+  ctx.save();
+  // 窗框
+  ctx.fillStyle = COLORS.woodDark;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 10, 0, Math.PI * 2);
+  ctx.fill();
+  // 窗内：圆形裁剪
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.clip();
+  // 暮色天空
+  const sky = ctx.createLinearGradient(0, cy - r, 0, cy + r);
+  sky.addColorStop(0, COLORS.duskSkyTop);
+  sky.addColorStop(0.6, '#8a5a6b');
+  sky.addColorStop(1, COLORS.duskSkyBottom);
+  ctx.fillStyle = sky;
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+  // 云
+  ctx.fillStyle = 'rgba(60, 40, 70, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(cx - 40, cy - 45, 55, 14, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx + 45, cy - 60, 40, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 大海
+  ctx.fillStyle = COLORS.sea;
+  ctx.fillRect(cx - r, cy + 30, r * 2, r);
+  ctx.strokeStyle = 'rgba(255, 210, 138, 0.35)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 4; i++) {
+    const wy = cy + 45 + i * 14;
+    const off = Math.sin(time / 900 + i * 1.7) * 8;
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  }
-  function oval(cx, cy, rx, ry) {
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-  }
-  function disc(cx, cy, r) {
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  }
-  function seg(x1, y1, x2, y2) {
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
+    ctx.moveTo(cx - r, wy);
+    ctx.quadraticCurveTo(cx + off, wy - 5, cx + r, wy);
     ctx.stroke();
   }
-
-  // ---- the room: plaster, beams, floor ---------------------------------------
-  function paintRoom() {
-    const wall = ctx.createLinearGradient(0, 0, 0, FLOOR_Y0);
-    wall.addColorStop(0, C.plasterLight);
-    wall.addColorStop(1, C.plaster);
-    ctx.fillStyle = wall;
-    ctx.fillRect(0, 0, STAGE_W, FLOOR_Y0 + 2);
-    // Two upright beams and the crossbeam overhead.
-    ctx.fillStyle = C.timber;
-    ctx.fillRect(0, 0, 26, FLOOR_Y0);
-    ctx.fillRect(STAGE_W - 26, 0, 26, FLOOR_Y0);
-    ctx.fillRect(0, 0, STAGE_W, 22);
-    // Faint grain strokes on the plaster, each with its own faint alpha.
-    for (const gr of tex.grain) {
-      ctx.globalAlpha = gr.a;
-      ctx.fillStyle = '#000';
-      ctx.fillRect(gr.x, gr.y, gr.len, 1.4);
-    }
-    ctx.globalAlpha = 1;
-    // Floor planks with joints, then a soft top-to-bottom shade.
-    ctx.fillStyle = C.floorWood;
-    ctx.fillRect(0, FLOOR_Y0, STAGE_W, STAGE_H - FLOOR_Y0);
-    for (const p of tex.joints) {
-      ctx.strokeStyle = C.floorShade;
-      ctx.lineWidth = 2;
-      seg(0, p.y, STAGE_W, p.y);
-      ctx.strokeStyle = 'rgba(0,0,0,0.25)';
-      ctx.lineWidth = 1;
-      for (const j of p.cuts) seg(j, p.y, j, p.y + 24);
-    }
-    const shade = ctx.createLinearGradient(0, FLOOR_Y0, 0, STAGE_H);
-    shade.addColorStop(0, 'rgba(255,220,160,0.10)');
-    shade.addColorStop(1, 'rgba(0,0,0,0.28)');
-    ctx.fillStyle = shade;
-    ctx.fillRect(0, FLOOR_Y0, STAGE_W, STAGE_H - FLOOR_Y0);
+  // 雨丝
+  ctx.strokeStyle = 'rgba(200, 210, 230, 0.4)';
+  ctx.lineWidth = 1;
+  for (const d of RAIN) {
+    const dy = ((d.y + time * d.speed / 1000) % 200) + 40;
+    ctx.beginPath();
+    ctx.moveTo(d.x, dy);
+    ctx.lineTo(d.x - 3, dy + d.len);
+    ctx.stroke();
   }
-
-  // ---- a framed picture of the lighthouse, for the bare wall -------------------
-  function paintPortrait() {
-    const x = 862;
-    const y = 108;
-    const w = 96;
-    const h = 118;
-    ctx.fillStyle = '#3a2412';
-    rrect(x - 6, y - 6, w + 12, h + 12, 6);
+  // 灯亮后：海面出现 Wren 号的小船与灯光
+  if (state.lanternLit) {
+    ctx.fillStyle = '#14100c';
+    ctx.beginPath();
+    ctx.moveTo(cx - 30, cy + 62);
+    ctx.lineTo(cx + 30, cy + 62);
+    ctx.lineTo(cx + 18, cy + 74);
+    ctx.lineTo(cx - 18, cy + 74);
+    ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = C.brass;
-    ctx.fillRect(x - 6, y - 6, w + 12, 4);
-    // Inside: dusk sky, a little tower, and its beam.
-    const sky = ctx.createLinearGradient(0, y, 0, y + h);
-    sky.addColorStop(0, '#3a4a72');
-    sky.addColorStop(0.6, '#c97a4a');
-    sky.addColorStop(1, C.seaDeep);
-    ctx.fillStyle = sky;
+    ctx.fillStyle = COLORS.warm;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 52, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  // 窗棂
+  ctx.strokeStyle = COLORS.woodDark;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(cx - r, cy);
+  ctx.lineTo(cx + r, cy);
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx, cy + r);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawDoor(ctx, state) {
+  const x = 1050;
+  const y = 170;
+  const w = 110;
+  const h = 300;
+  ctx.fillStyle = COLORS.woodDark;
+  ctx.fillRect(x - 8, y - 8, w + 16, h + 8);
+  if (state.doorOpen) {
+    // 门洞：黑黑的楼梯间，透出暖光
+    ctx.fillStyle = '#120d09';
     ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = '#f4ead0';
-    disc(x + 70, y + 20, 7);
-    ctx.fill();
-    // The tower and its red cap.
-    ctx.fillStyle = '#e8d9b0';
-    ctx.fillRect(x + 40, y + 34, 14, 62);
-    ctx.fillStyle = C.rugWine;
-    ctx.fillRect(x + 36, y + 30, 22, 8);
-    // Two beams of light from the lamp room.
-    ctx.fillStyle = '#ffe9a8';
+    const glow = ctx.createLinearGradient(x, y, x, y + h);
+    glow.addColorStop(0, 'rgba(255, 179, 71, 0.55)');
+    glow.addColorStop(1, 'rgba(255, 179, 71, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x, y, w, h);
+    // 半开的门板
+    ctx.fillStyle = COLORS.wood;
     ctx.beginPath();
-    ctx.moveTo(x + 47, y + 30);
-    ctx.lineTo(x + 14, y + 18);
-    ctx.lineTo(x + 14, y + 42);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 34, y + 8);
+    ctx.lineTo(x + 34, y + h - 6);
+    ctx.lineTo(x, y + h);
     ctx.closePath();
     ctx.fill();
+  } else {
+    ctx.fillStyle = COLORS.wood;
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = COLORS.woodDark;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x + 12, y + 16, w - 24, 120);
+    ctx.strokeRect(x + 12, y + 160, w - 24, 120);
+    // 门把手与锁孔
+    ctx.fillStyle = COLORS.brass;
     ctx.beginPath();
-    ctx.moveTo(x + 47, y + 30);
-    ctx.lineTo(x + 82, y + 18);
-    ctx.lineTo(x + 82, y + 42);
-    ctx.closePath();
+    ctx.arc(x + w - 18, y + 150, 7, 0, Math.PI * 2);
     ctx.fill();
-    // The sea at the bottom of the picture.
-    ctx.fillStyle = C.seaDeep;
-    ctx.fillRect(x, y + 78, w, h - 78);
-    ctx.strokeStyle = C.seaGlint;
-    ctx.lineWidth = 1.5;
-    seg(x + 8, y + 88, x + 40, y + 88);
-    seg(x + 56, y + 100, x + 88, y + 100);
+    ctx.fillStyle = '#241a14';
+    ctx.beginPath();
+    ctx.arc(x + w - 18, y + 178, 4, 0, Math.PI * 2);
+    ctx.fill();
   }
+  // 门楣小牌：楼梯
+  ctx.fillStyle = COLORS.brassDark;
+  ctx.font = '13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('STAIRS', x + w / 2, y - 16);
+}
 
-  // ---- the round window over the sea -------------------------------------------
-  function paintWindow(g, t) {
-    const cx = 640;
-    const cy = 168;
-    const r = 102;
+function drawCupboard(ctx, state) {
+  const x = 110;
+  const y = 210;
+  const w = 150;
+  const h = 260;
+  ctx.fillStyle = COLORS.woodDark;
+  ctx.fillRect(x - 6, y - 6, w + 12, h + 6);
+  ctx.fillStyle = COLORS.wood;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = COLORS.woodDark;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x + w / 2, y);
+  ctx.lineTo(x + w / 2, y + h);
+  ctx.stroke();
+  ctx.strokeRect(x + 10, y + 12, w / 2 - 20, h - 24);
+  ctx.strokeRect(x + w / 2 + 10, y + 12, w / 2 - 20, h - 24);
+  // 柜门半开：油被拿走后留一条缝
+  if (state.hasOil) {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(x + w / 2, y + 12, 14, h - 24);
+  }
+  ctx.fillStyle = COLORS.brass;
+  ctx.beginPath();
+  ctx.arc(x + w / 2 - 8, y + h / 2, 5, 0, Math.PI * 2);
+  ctx.arc(x + w / 2 + 8, y + h / 2, 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawShelf(ctx, state) {
+  const x = 720;
+  const y = 110;
+  const w = 180;
+  const h = 14;
+  ctx.fillStyle = COLORS.woodLight;
+  ctx.fillRect(x, y + 46, w, h);
+  ctx.fillStyle = COLORS.woodDark;
+  ctx.fillRect(x + 12, y + 60, 10, 22);
+  ctx.fillRect(x + w - 22, y + 60, 10, 22);
+  // 几本旧航海日志
+  const bookColors = ['#7a3b2e', '#2e5a4a', '#4a3a6b'];
+  bookColors.forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(x + 14 + i * 20, y + 14, 16, 32);
+  });
+  // 黄铜钥匙：没被拨下来时挂在架子上
+  if (!state.keyDropped) {
+    drawKeyShape(ctx, 800, y + 30, 1);
+  }
+}
+
+function drawKeyShape(ctx, x, y, scale) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = COLORS.brass;
+  ctx.fillStyle = COLORS.brass;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(-8, 0, 7, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(-1, 0);
+  ctx.lineTo(16, 0);
+  ctx.stroke();
+  ctx.fillRect(10, 0, 3, 7);
+  ctx.fillRect(15, 0, 3, 5);
+  ctx.restore();
+}
+
+function drawStove(ctx, state) {
+  const x = 880;
+  const y = 330;
+  const w = 120;
+  const h = 140;
+  // 烟囱
+  ctx.fillStyle = COLORS.stoveBlack;
+  ctx.fillRect(x + w / 2 - 12, y - 120, 24, 120);
+  // 炉身
+  ctx.fillStyle = '#2e2a26';
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 12);
+  ctx.fill();
+  // 炉门：透出火光
+  ctx.fillStyle = '#120d09';
+  ctx.beginPath();
+  ctx.roundRect(x + 30, y + 55, 60, 55, 6);
+  ctx.fill();
+  const flick = 0.7 + Math.sin(Date.now() / 300) * 0.15;
+  ctx.fillStyle = `rgba(255, 140, 50, ${flick.toFixed(2)})`;
+  ctx.beginPath();
+  ctx.roundRect(x + 36, y + 62, 48, 42, 4);
+  ctx.fill();
+  // 炉顶水壶
+  ctx.fillStyle = COLORS.stoveBlack;
+  ctx.beginPath();
+  ctx.arc(x + w / 2, y - 6, 16, Math.PI, 0);
+  ctx.fill();
+  ctx.fillRect(x + w / 2 - 16, y - 8, 32, 8);
+}
+
+function drawRug(ctx) {
+  ctx.save();
+  ctx.fillStyle = COLORS.rugRed;
+  ctx.beginPath();
+  ctx.ellipse(470, 505, 170, 38, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.rugGold;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.ellipse(470, 505, 150, 30, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(217, 164, 65, 0.6)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(470, 505, 90, 18, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  // 流苏
+  ctx.strokeStyle = COLORS.cream;
+  for (let i = -4; i <= 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(470 + i * 18, 505 + 36);
+    ctx.lineTo(470 + i * 18, 505 + 46);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawCat(ctx, state) {
+  const x = 470;
+  const y = 488;
+  ctx.save();
+  ctx.translate(x, y);
+  // 身体：蜷成一团
+  ctx.fillStyle = COLORS.catGrey;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 42, 20, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 头
+  ctx.beginPath();
+  ctx.arc(-34, -8, 15, 0, Math.PI * 2);
+  ctx.fill();
+  // 耳朵
+  ctx.beginPath();
+  ctx.moveTo(-46, -18);
+  ctx.lineTo(-42, -30);
+  ctx.lineTo(-36, -20);
+  ctx.moveTo(-28, -20);
+  ctx.lineTo(-24, -31);
+  ctx.lineTo(-20, -18);
+  ctx.fill();
+  // 闭着的眼睛（睡着）
+  ctx.strokeStyle = '#241a14';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(-38, -8, 4, Math.PI * 0.15, Math.PI * 0.85);
+  ctx.stroke();
+  // 条纹
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+  for (let i = -1; i <= 1; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * 14 - 4, -18);
+    ctx.lineTo(i * 14 + 2, -4);
+    ctx.stroke();
+  }
+  // 尾巴：被抚摸过就翘起来
+  ctx.strokeStyle = COLORS.catGrey;
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(40, 4);
+  if (state.catPetted) {
+    ctx.quadraticCurveTo(58, -6, 52, -26);
+  } else {
+    ctx.quadraticCurveTo(58, 8, 48, 12);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawTableLantern(ctx, state, time) {
+  // 小桌
+  ctx.fillStyle = COLORS.wood;
+  ctx.fillRect(300, 400, 140, 12);
+  ctx.fillStyle = COLORS.woodDark;
+  ctx.fillRect(310, 412, 10, 58);
+  ctx.fillRect(420, 412, 10, 58);
+  const x = 370;
+  const y = 360;
+  // 灯座与灯罩骨架
+  ctx.fillStyle = COLORS.brassDark;
+  ctx.fillRect(x - 20, y + 28, 40, 8);
+  ctx.fillStyle = COLORS.brass;
+  ctx.fillRect(x - 3, y - 38, 6, 10);
+  ctx.beginPath();
+  ctx.arc(x, y - 40, 8, Math.PI, 0);
+  ctx.fill();
+  // 玻璃罩
+  ctx.fillStyle = state.lanternLit
+    ? 'rgba(255, 210, 138, 0.85)'
+    : 'rgba(180, 200, 210, 0.25)';
+  ctx.beginPath();
+  ctx.moveTo(x - 16, y + 28);
+  ctx.lineTo(x - 10, y - 28);
+  ctx.lineTo(x + 10, y - 28);
+  ctx.lineTo(x + 16, y + 28);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = COLORS.brass;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // 火焰
+  if (state.lanternLit) {
+    const flick = Math.sin(time / 120) * 3;
+    ctx.fillStyle = COLORS.warm;
+    ctx.beginPath();
+    ctx.ellipse(x + flick * 0.3, y + 6, 7, 14 + flick, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff3c4';
+    ctx.beginPath();
+    ctx.ellipse(x + flick * 0.3, y + 10, 3.5, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (state.lanternFueled) {
+    // 加了油还没点：灯壶里有油面
+    ctx.fillStyle = 'rgba(90, 60, 20, 0.7)';
+    ctx.fillRect(x - 13, y + 18, 26, 8);
+  }
+}
+
+function drawDroppedKey(ctx, state, time) {
+  if (!state.keyDropped || state.keyTaken) return;
+  const bob = Math.sin(time / 400) * 2;
+  drawKeyShape(ctx, 810, 505 + bob, 1.1);
+  // 未拾取时带一点微光，提示可点
+  ctx.fillStyle = `rgba(255, 210, 138, ${0.25 + 0.2 * Math.sin(time / 300)})`;
+  ctx.beginPath();
+  ctx.arc(810, 505, 22, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawMira(ctx, state) {
+  const { x, y } = state.mira;
+  const f = state.mira.face;
+  const bob = state.mira.moving ? Math.sin(Date.now() / 130) * 2 : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  // 影子
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.beginPath();
+  ctx.ellipse(0, 2, 26, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.scale(f, 1);
+  // 腿
+  ctx.fillStyle = '#2b2320';
+  ctx.fillRect(-10, -26 + bob, 8, 26);
+  ctx.fillRect(2, -26 - bob, 8, 26);
+  // 青色大衣
+  ctx.fillStyle = COLORS.teal;
+  ctx.beginPath();
+  ctx.moveTo(-16, -78);
+  ctx.lineTo(16, -78);
+  ctx.lineTo(20, -24);
+  ctx.lineTo(-20, -24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = COLORS.tealDark;
+  ctx.fillRect(-20, -28, 40, 6);
+  // 手臂
+  ctx.fillStyle = COLORS.teal;
+  ctx.fillRect(-22, -74, 7, 34);
+  ctx.fillRect(15, -74, 7, 34);
+  // 红围巾
+  ctx.fillStyle = COLORS.scarfRed;
+  ctx.fillRect(-14, -82, 28, 9);
+  ctx.beginPath();
+  ctx.moveTo(8, -74);
+  ctx.lineTo(20, -52 + bob * 2);
+  ctx.lineTo(12, -50 + bob * 2);
+  ctx.lineTo(4, -74);
+  ctx.closePath();
+  ctx.fill();
+  // 头与头发
+  ctx.fillStyle = '#e8b98a';
+  ctx.beginPath();
+  ctx.arc(0, -92, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#3a2a1c';
+  ctx.beginPath();
+  ctx.arc(0, -95, 12, Math.PI, 0);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(0, -106, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// 热点提示：提示开时，每个可用热点上方闪一颗小星。
+function drawSparkles(ctx, state, time) {
+  if (!state.hintsOn) return;
+  const spots = {
+    window: [640, 30],
+    cupboard: [185, 190],
+    shelf: [810, 92],
+    lantern: [370, 300],
+    cat: [470, 420],
+    rug: [600, 500],
+    stove: [940, 310],
+    door: [1105, 150],
+    droppedKey: [810, 470],
+  };
+  for (const h of availableHotspots(state)) {
+    const p = spots[h.id];
+    if (!p) continue;
+    const tw = 0.45 + 0.4 * Math.sin(time / 350 + p[0]);
     ctx.save();
-    disc(cx, cy, r);
-    ctx.clip();
-    // Dusk sky: indigo at the top, ember orange at the horizon.
-    const sky = ctx.createLinearGradient(0, cy - r, 0, cy + r);
-    sky.addColorStop(0, C.duskTop);
-    sky.addColorStop(0.62, '#7a5a78');
-    sky.addColorStop(0.8, C.duskLow);
-    sky.addColorStop(1, C.seaDeep);
-    ctx.fillStyle = sky;
-    ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
-    // The moon, and its soft road on the water.
-    ctx.fillStyle = '#f4ead0';
-    disc(cx + 52, cy - 58, 15);
-    ctx.fill();
-    const road = ctx.createLinearGradient(0, cy - 42, 0, cy + 40);
-    road.addColorStop(0, 'rgba(244,234,208,0.28)');
-    road.addColorStop(1, 'rgba(244,234,208,0)');
-    ctx.fillStyle = road;
-    ctx.fillRect(cx + 47, cy - 42, 10, 82);
-    // The sea, with slow wave strokes.
-    ctx.fillStyle = C.seaDeep;
-    ctx.fillRect(cx - r, cy + 34, r * 2, r);
-    ctx.strokeStyle = C.seaGlint;
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 5; i += 1) {
-      const wy = cy + 52 + i * 14;
-      const wob = Math.sin(t / 900 + i * 1.7) * 4;
-      ctx.beginPath();
-      ctx.moveTo(cx - 90, wy);
-      ctx.quadraticCurveTo(cx - 30 + wob, wy - 5, cx + 30, wy);
-      ctx.quadraticCurveTo(cx + 70 - wob, wy + 5, cx + 95, wy);
-      ctx.stroke();
-    }
-    // The Wren, out on the water: hull, mast, one small sail — and, once the
-    // lantern is lit, her answering lamp.
-    const sx = cx - 48;
-    const sy = cy + 58;
-    ctx.fillStyle = '#141a26';
+    ctx.translate(p[0], p[1]);
+    ctx.fillStyle = `rgba(255, 210, 138, ${tw.toFixed(2)})`;
     ctx.beginPath();
-    ctx.moveTo(sx - 26, sy);
-    ctx.lineTo(sx + 26, sy);
-    ctx.lineTo(sx + 18, sy + 10);
-    ctx.lineTo(sx - 18, sy + 10);
-    ctx.closePath();
+    ctx.moveTo(0, -9);
+    ctx.quadraticCurveTo(2, -2, 9, 0);
+    ctx.quadraticCurveTo(2, 2, 0, 9);
+    ctx.quadraticCurveTo(-2, 2, -9, 0);
+    ctx.quadraticCurveTo(-2, -2, 0, -9);
     ctx.fill();
-    ctx.fillRect(sx - 2, sy - 34, 3, 34);
-    ctx.beginPath();
-    ctx.moveTo(sx + 2, sy - 32);
-    ctx.lineTo(sx + 22, sy - 8);
-    ctx.lineTo(sx + 2, sy - 8);
-    ctx.closePath();
-    ctx.fill();
-    if (g.lit) {
-      ctx.fillStyle = '#ffe9a8';
-      disc(sx, sy - 38, 4);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,233,168,0.5)';
-      disc(sx, sy - 38, 10);
-      ctx.fill();
-      // The beam sweeps out from the window across the sea.
-      const beam = ctx.createLinearGradient(cx - r, cy, cx + r, cy + 60);
-      beam.addColorStop(0, 'rgba(255,230,160,0.55)');
-      beam.addColorStop(1, 'rgba(255,230,160,0)');
-      ctx.fillStyle = beam;
-      ctx.beginPath();
-      ctx.moveTo(cx - 20, cy - 10);
-      ctx.lineTo(cx + r, cy + 30);
-      ctx.lineTo(cx + r, cy + 80);
-      ctx.lineTo(cx - 20, cy + 26);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-    // Frame, mullions, and a brass ring.
-    ctx.strokeStyle = C.timber;
-    ctx.lineWidth = 12;
-    disc(cx, cy, r + 4);
-    ctx.stroke();
-    ctx.strokeStyle = '#3a2412';
-    ctx.lineWidth = 5;
-    seg(cx - r, cy, cx + r, cy);
-    seg(cx, cy - r, cx, cy + r);
-    ctx.strokeStyle = C.brass;
-    ctx.lineWidth = 3;
-    disc(cx, cy, r + 10);
-    ctx.stroke();
-  }
-
-  // ---- the stair door ------------------------------------------------------------
-  function paintDoor(g) {
-    const x = 66;
-    const y = 176;
-    const w = 146;
-    const h = 254;
-    ctx.fillStyle = '#3a2412';
-    rrect(x - 6, y - 6, w + 12, h + 12, 18);
-    ctx.fill();
-    if (g.door) {
-      // Ajar: warm stair light and the dark steps beyond.
-      ctx.fillStyle = '#241608';
-      rrect(x, y, w, h, 12);
-      ctx.fill();
-      const glow = ctx.createLinearGradient(x, y, x, y + h);
-      glow.addColorStop(0, 'rgba(255,210,130,0.85)');
-      glow.addColorStop(1, 'rgba(255,210,130,0.05)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.moveTo(x + 18, y + 8);
-      ctx.lineTo(x + w - 40, y + 8);
-      ctx.lineTo(x + w - 8, y + h - 8);
-      ctx.lineTo(x + 8, y + h - 8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#2c1c0e';
-      for (let i = 0; i < 4; i += 1) ctx.fillRect(x + 14 + i * 6, y + h - 30 - i * 34, w - 40, 8);
-    } else {
-      ctx.fillStyle = '#6e4a26';
-      rrect(x, y, w, h, 12);
-      ctx.fill();
-      ctx.strokeStyle = C.floorShade;
-      ctx.lineWidth = 2;
-      for (let i = 1; i < 4; i += 1) seg(x + (w / 4) * i, y + 8, x + (w / 4) * i, y + h - 8);
-      seg(x + 8, y + h / 2, x + w - 8, y + h / 2);
-      // Brass knob and keyhole.
-      ctx.fillStyle = C.brass;
-      disc(x + w - 26, y + h / 2 + 14, 9);
-      ctx.fill();
-      ctx.fillStyle = '#241608';
-      disc(x + w - 26, y + h / 2 + 44, 4);
-      ctx.fill();
-      ctx.fillRect(x + w - 28, y + h / 2 + 44, 4, 8);
-    }
-    // A small painted sign above the door: stairs, up.
-    ctx.fillStyle = '#e8d9b0';
-    ctx.font = 'bold 15px Georgia, serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('TO THE LIGHT', x + w / 2, y - 16);
-  }
-
-  // ---- the little stove ------------------------------------------------------------
-  function paintStove(t) {
-    const x = 272;
-    const y = 322;
-    ctx.fillStyle = '#2c2c30';
-    rrect(x, y, 118, 108, 8);
-    ctx.fill();
-    ctx.fillStyle = '#3a3a40';
-    rrect(x + 8, y + 8, 102, 60, 6);
-    ctx.fill();
-    // Embers behind the little grate, breathing slowly.
-    const glow = 0.55 + Math.sin(t / 500) * 0.2;
-    ctx.fillStyle = `rgba(255,122,47,${glow})`;
-    rrect(x + 18, y + 22, 82, 34, 6);
-    ctx.fill();
-    ctx.strokeStyle = '#1c1c20';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 4; i += 1) seg(x + 18, y + 30 + i * 8, x + 100, y + 30 + i * 8);
-    // Chimney pipe and feet.
-    ctx.fillStyle = '#2c2c30';
-    ctx.fillRect(x + 44, y - 58, 30, 58);
-    ctx.fillStyle = '#3a3a40';
-    ctx.fillRect(x + 40, y - 66, 38, 10);
-    ctx.fillStyle = '#1c1c20';
-    ctx.fillRect(x + 18, y + 84, 82, 10);
-  }
-
-  // ---- the high shelf ---------------------------------------------------------------
-  function paintShelf(g) {
-    const x = 986;
-    const y = 74;
-    ctx.fillStyle = C.timber;
-    ctx.fillRect(x, y + 44, 208, 12);
-    // Jars, books, and — until Brine intervenes — the brass key.
-    const jars = ['#7a4a6b', '#4a6b7a', '#6b7a4a'];
-    jars.forEach((c, i) => {
-      ctx.fillStyle = c;
-      rrect(x + 14 + i * 46, y + 8, 30, 36, 5);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.25)';
-      ctx.fillRect(x + 18 + i * 46, y + 12, 5, 28);
-    });
-    ctx.fillStyle = C.plaster;
-    for (let i = 0; i < 3; i += 1) ctx.fillRect(x + 150 + i * 16, y + 12, 12, 32);
-    if (!g.dropped) {
-      // The key glints on the shelf, just out of reach.
-      ctx.save();
-      ctx.translate(x + 178, y + 30);
-      ctx.rotate(0.5);
-      ctx.strokeStyle = C.brass;
-      ctx.lineWidth = 4;
-      seg(0, 0, 26, 0);
-      disc(-6, 0, 8);
-      ctx.stroke();
-      ctx.restore();
-      ctx.fillStyle = 'rgba(255,240,180,0.9)';
-      disc(x + 178, y + 26, 3);
-      ctx.fill();
-    }
-  }
-
-  // ---- the cupboard -------------------------------------------------------------------
-  function paintCupboard(g) {
-    const x = 1036;
-    const y = 168;
-    const w = 178;
-    const h = 262;
-    ctx.fillStyle = '#5d3a1e';
-    rrect(x - 4, y - 4, w + 8, h + 8, 10);
-    ctx.fill();
-    ctx.fillStyle = '#7a5230';
-    rrect(x, y, w, h, 8);
-    ctx.fill();
-    // Jam pots on top.
-    const pots = ['#a8442f', '#4a6b3a', '#b07a2a'];
-    pots.forEach((c, i) => {
-      ctx.fillStyle = c;
-      rrect(x + 18 + i * 56, y - 26, 34, 26, 6);
-      ctx.fill();
-      ctx.fillStyle = '#e8d9b0';
-      ctx.fillRect(x + 24 + i * 56, y - 30, 22, 6);
-    });
-    if (g.cupboard) {
-      ctx.fillStyle = '#2c1c0e';
-      rrect(x + 10, y + 10, w - 20, h - 20, 6);
-      ctx.fill();
-      // Shelves inside, and one very smug mouse.
-      ctx.fillStyle = '#7a5230';
-      ctx.fillRect(x + 14, y + 120, w - 28, 8);
-      ctx.fillRect(x + 14, y + 220, w - 28, 8);
-      ctx.fillStyle = '#8a8a8a';
-      oval(x + w - 46, y + h - 46, 14, 10);
-      ctx.fill();
-      disc(x + w - 34, y + h - 54, 7);
-      ctx.fill();
-      disc(x + w - 38, y + h - 62, 4);
-      ctx.fill();
-      // Doors swung open: two thin panels, turned slightly outward.
-      ctx.fillStyle = '#6e4526';
-      ctx.save();
-      ctx.translate(x + 10, y + 10);
-      ctx.rotate(-0.12);
-      ctx.fillRect(0, 0, 14, h - 20);
-      ctx.restore();
-      ctx.save();
-      ctx.translate(x + w - 10, y + 10);
-      ctx.rotate(0.12);
-      ctx.fillRect(-14, 0, 14, h - 20);
-      ctx.restore();
-    } else {
-      ctx.strokeStyle = C.floorShade;
-      ctx.lineWidth = 2;
-      seg(x + w / 2, y + 10, x + w / 2, y + h - 10);
-      ctx.fillStyle = C.brass;
-      disc(x + w / 2 - 14, y + h / 2, 6);
-      ctx.fill();
-      disc(x + w / 2 + 14, y + h / 2, 6);
-      ctx.fill();
-    }
-  }
-
-  // ---- the rug and the cat ---------------------------------------------------------------
-  function paintRug() {
-    oval(640, 516, 212, 42);
-    ctx.fillStyle = C.rugWine;
-    ctx.fill();
-    oval(640, 516, 182, 32);
-    ctx.fillStyle = C.rugGold;
-    ctx.fill();
-    oval(640, 516, 150, 24);
-    ctx.fillStyle = C.rugWine;
-    ctx.fill();
-    ctx.strokeStyle = C.rugGold;
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 8; i += 1) {
-      const a = (i / 8) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(640 + Math.cos(a) * 60, 516 + Math.sin(a) * 10);
-      ctx.lineTo(640 + Math.cos(a) * 140, 516 + Math.sin(a) * 22);
-      ctx.stroke();
-    }
-  }
-
-  function paintCat(g, t) {
-    const x = 612;
-    const y = 508;
-    const tail = Math.sin(t / 700) * 6;
-    ctx.fillStyle = C.catFur;
-    // Tail, curled around the loaf.
-    ctx.beginPath();
-    ctx.moveTo(x - 34, y + 8);
-    ctx.quadraticCurveTo(x - 52, y + 16 + tail, x - 30, y + 20);
-    ctx.quadraticCurveTo(x - 44, y + 12, x - 34, y + 8);
-    ctx.fill();
-    // Body: a loaf, asleep until petted.
-    oval(x, y + 6, 42, 24);
-    ctx.fill();
-    ctx.fillStyle = C.catShade;
-    disc(x + 30, y - 8, 17);
-    ctx.fill();
-    // Ears.
-    ctx.fillStyle = C.catFur;
-    ctx.beginPath();
-    ctx.moveTo(x + 18, y - 18);
-    ctx.lineTo(x + 22, y - 32);
-    ctx.lineTo(x + 28, y - 18);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(x + 34, y - 20);
-    ctx.lineTo(x + 40, y - 32);
-    ctx.lineTo(x + 44, y - 18);
-    ctx.closePath();
-    ctx.fill();
-    // Stripes and a closed, content eye.
-    ctx.strokeStyle = C.catShade;
-    ctx.lineWidth = 2;
-    seg(x - 22, y - 4, x - 22, y + 8);
-    seg(x - 8, y - 8, x - 8, y + 6);
-    seg(x + 6, y - 8, x + 6, y + 6);
-    ctx.beginPath();
-    ctx.arc(x + 34, y - 10, 4, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
-    if (g.petted) {
-      // Awake now: one green eye open, watching you.
-      ctx.fillStyle = '#7ac74f';
-      disc(x + 34, y - 10, 2.5);
-      ctx.fill();
-    }
-  }
-
-  // ---- the table and the storm lantern -----------------------------------------------------
-  function paintTableLantern(g, t) {
-    const tx = 760;
-    const ty = 372;
-    // Table: top, legs, and a drawer with a brass pull.
-    ctx.fillStyle = '#5d3a1e';
-    ctx.fillRect(tx - 14, ty + 58, 14, 96);
-    ctx.fillRect(tx + 128, ty + 58, 14, 96);
-    ctx.fillStyle = '#7a5230';
-    rrect(tx - 24, ty + 44, 196, 18, 6);
-    ctx.fill();
-    ctx.fillStyle = '#6e4526';
-    ctx.fillRect(tx + 8, ty + 62, 156, 34);
-    ctx.fillStyle = C.brass;
-    disc(tx + 86, ty + 79, 6);
-    ctx.fill();
-    // A book and a mug keep the lantern company.
-    ctx.fillStyle = '#4a3a6b';
-    ctx.fillRect(tx + 118, ty + 22, 44, 22);
-    ctx.fillStyle = '#e8d9b0';
-    ctx.fillRect(tx + 118, ty + 22, 44, 5);
-    ctx.fillStyle = '#a8442f';
-    rrect(tx + 8, ty + 18, 26, 26, 5);
-    ctx.fill();
-    // The lantern itself, standing on the table.
-    const lx = 822;
-    const ly = 380;
-    const flick = g.lit ? Math.sin(t / 130) * 2 + Math.sin(t / 47) * 1.2 : 0;
-    if (g.lit) {
-      const glow = ctx.createRadialGradient(lx, ly, 8, lx, ly, 150);
-      glow.addColorStop(0, 'rgba(255,214,120,0.5)');
-      glow.addColorStop(1, 'rgba(255,214,120,0)');
-      ctx.fillStyle = glow;
-      disc(lx, ly, 150);
-      ctx.fill();
-    }
-    ctx.strokeStyle = C.brassShade;
-    ctx.fillStyle = C.brass;
-    ctx.lineWidth = 3;
-    // Base, frame, glass, cap, handle.
-    rrect(lx - 26, ly + 26, 52, 12, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(lx - 20, ly + 26);
-    ctx.lineTo(lx - 14, ly - 22);
-    ctx.lineTo(lx + 14, ly - 22);
-    ctx.lineTo(lx + 20, ly + 26);
-    ctx.closePath();
-    ctx.fillStyle = g.lit ? '#ffe9a8' : 'rgba(200,210,220,0.55)';
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(lx, ly - 22, 14, Math.PI, 0);
-    ctx.fillStyle = C.brass;
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(lx, ly - 34, 12, Math.PI, 0);
-    ctx.stroke();
-    // The flame, when lit — and the wick, when it is not.
-    if (g.lit) {
-      ctx.fillStyle = '#ff9a2f';
-      ctx.beginPath();
-      ctx.moveTo(lx, ly + 22);
-      ctx.quadraticCurveTo(lx - 9 + flick, ly + 2, lx + flick * 0.5, ly - 16 + flick);
-      ctx.quadraticCurveTo(lx + 9 + flick, ly + 2, lx, ly + 22);
-      ctx.fill();
-      ctx.fillStyle = '#ffe9a8';
-      ctx.beginPath();
-      ctx.moveTo(lx, ly + 20);
-      ctx.quadraticCurveTo(lx - 4, ly + 8, lx, ly - 4);
-      ctx.quadraticCurveTo(lx + 4, ly + 8, lx, ly + 20);
-      ctx.fill();
-    } else {
-      ctx.strokeStyle = '#2c1c0e';
-      ctx.lineWidth = 3;
-      seg(lx - 2, ly + 26, lx + 2, ly + 14);
-    }
-    // The flint wheel on its side, for the player who reads closely.
-    ctx.fillStyle = C.brassShade;
-    disc(lx + 24, ly + 8, 6);
-    ctx.fill();
-  }
-
-  // ---- the dropped key -----------------------------------------------------------------------
-  function paintDroppedKey(g, t) {
-    if (!g.dropped || g.key) return;
-    const x = 1012;
-    const y = 470 + Math.sin(t / 600) * 1.5;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(-0.4);
-    ctx.strokeStyle = C.brassShade;
-    ctx.fillStyle = C.brass;
-    ctx.lineWidth = 3;
-    disc(-10, 0, 9);
-    ctx.fill();
-    ctx.stroke();
-    seg(0, 0, 22, 0);
-    seg(17, 0, 17, 8);
-    ctx.restore();
-    ctx.fillStyle = 'rgba(255,240,180,0.85)';
-    disc(x - 10, y - 4, 2.5);
-    ctx.fill();
-  }
-
-  // ---- Mira --------------------------------------------------------------------------------------
-  function paintMira(g, t) {
-    const m = g.mira;
-    const x = m.x;
-    const feet = m.y;
-    const bob = m.moving ? Math.abs(Math.sin(t / 110)) * 3 : Math.sin(t / 900) * 1.2;
-    const top = feet - 108 + bob;
-    ctx.save();
-    ctx.translate(x, 0);
-    ctx.scale(m.dir, 1);
-    // Shadow.
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    oval(0, feet + 2, 30, 7);
-    ctx.fill();
-    // Legs: two steps when walking, still when standing.
-    const step = m.moving ? Math.sin(t / 110) * 10 : 0;
-    ctx.strokeStyle = '#2c2620';
-    ctx.lineWidth = 7;
-    ctx.lineCap = 'round';
-    seg(-6, feet - 34, -6 + step, feet);
-    seg(6, feet - 34, 6 - step, feet);
-    // Coat: teal, flared, with a brass button line.
-    ctx.fillStyle = C.coat;
-    ctx.beginPath();
-    ctx.moveTo(-16, feet - 38);
-    ctx.quadraticCurveTo(-20, top + 52, -13, top + 30);
-    ctx.lineTo(13, top + 30);
-    ctx.quadraticCurveTo(20, top + 52, 16, feet - 38);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = C.coatShade;
-    ctx.fillRect(-13, top + 34, 26, 4);
-    // Arms: one swings when walking.
-    ctx.strokeStyle = C.coat;
-    ctx.lineWidth = 8;
-    seg(-14, top + 38, -18, top + 62 + (m.moving ? step * 0.6 : 0));
-    seg(14, top + 38, 18, top + 62 - (m.moving ? step * 0.6 : 0));
-    // The red scarf, fluttering.
-    ctx.fillStyle = C.scarfRed;
-    ctx.fillRect(-12, top + 22, 24, 10);
-    ctx.beginPath();
-    ctx.moveTo(-10, top + 28);
-    ctx.quadraticCurveTo(-26 - Math.sin(t / 300) * 4, top + 34, -24, top + 44);
-    ctx.lineTo(-8, top + 38);
-    ctx.closePath();
-    ctx.fill();
-    // Head, hair bun, and a face that reads at a glance.
-    ctx.fillStyle = C.skinTone;
-    disc(0, top + 12, 13);
-    ctx.fill();
-    ctx.fillStyle = C.hairDark;
-    ctx.beginPath();
-    ctx.arc(0, top + 8, 13, Math.PI, 0);
-    ctx.fill();
-    disc(0, top - 4, 6);
-    ctx.fill();
-    ctx.fillStyle = '#241608';
-    disc(5, top + 11, 1.8);
-    ctx.fill();
-    ctx.strokeStyle = '#8a4a2a';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(5, top + 17, 3, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
     ctx.restore();
   }
+}
 
-  // ---- hotspot affordances -------------------------------------------------------------------------
-  function paintSpots(g, t) {
-    if (!g.hints && !g.hover) return;
-    for (const s of usableSpots(g)) {
-      const hovered = g.hover === s.id;
-      if (!g.hints && !hovered) continue;
-      const pulse = 0.55 + Math.sin(t / 350) * 0.25;
-      const cx = s.shape === 'box' ? s.x + s.w / 2 : s.cx;
-      const cy = s.shape === 'box' ? s.y + s.h / 2 : s.cy;
-      // A small four-point sparkle above the thing, so it reads as usable.
-      const sx = s.shape === 'box' ? s.x + s.w - 8 : s.cx + (s.r ?? 30) * 0.6;
-      const sy = s.shape === 'box' ? s.y + 6 : s.cy - (s.r ?? 30) * 0.7;
-      ctx.fillStyle = `rgba(255,240,180,${hovered ? 1 : pulse})`;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - 7);
-      ctx.quadraticCurveTo(sx, sy, sx + 7, sy);
-      ctx.quadraticCurveTo(sx, sy, sx, sy + 7);
-      ctx.quadraticCurveTo(sx, sy, sx - 7, sy);
-      ctx.quadraticCurveTo(sx, sy, sx, sy - 7);
-      ctx.fill();
-      if (hovered) {
-        ctx.strokeStyle = 'rgba(255,240,180,0.9)';
-        ctx.lineWidth = 2.5;
-        ctx.setLineDash([6, 5]);
-        if (s.shape === 'disc') {
-          disc(s.cx, s.cy, s.r + 6);
-          ctx.stroke();
-        } else if (s.shape === 'box') {
-          rrect(s.x - 6, s.y - 6, s.w + 12, s.h + 12, 10);
-          ctx.stroke();
-        } else {
-          oval(s.cx, s.cy, s.rx + 8, s.ry + 8);
-          ctx.stroke();
-        }
-        ctx.setLineDash([]);
-        // The label, right where the eye already is.
-        ctx.font = 'bold 15px Georgia, serif';
-        const w = ctx.measureText(s.name).width + 18;
-        const lx = Math.max(8, Math.min(STAGE_W - w - 8, cx - w / 2));
-        const ly = Math.max(8, cy - (s.r ?? s.h / 2 ?? 40) - 34);
-        ctx.fillStyle = 'rgba(16,22,35,0.88)';
-        rrect(lx, ly, w, 26, 8);
-        ctx.fill();
-        ctx.fillStyle = C.lampGlass;
-        ctx.textAlign = 'center';
-        ctx.fillText(s.name, lx + w / 2, ly + 18);
-      }
-    }
+// 灯亮后的暖光氛围：灯周 radial 光晕 + 整屋暖色罩。
+function drawWarmLight(ctx, state) {
+  if (!state.lanternLit) return;
+  const g = ctx.createRadialGradient(370, 360, 20, 370, 360, 420);
+  g.addColorStop(0, 'rgba(255, 179, 71, 0.35)');
+  g.addColorStop(1, 'rgba(255, 179, 71, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  ctx.fillStyle = 'rgba(255, 190, 110, 0.06)';
+  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  // 胜利时：光束从圆窗射向大海
+  if (state.won) {
+    const beam = ctx.createLinearGradient(640, 140, 640, 260);
+    beam.addColorStop(0, 'rgba(255, 220, 150, 0.5)');
+    beam.addColorStop(1, 'rgba(255, 220, 150, 0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(600, 140);
+    ctx.lineTo(680, 140);
+    ctx.lineTo(740, 260);
+    ctx.lineTo(540, 260);
+    ctx.closePath();
+    ctx.fill();
   }
+}
 
-  // ---- the frame ---------------------------------------------------------------------------------------
-  function paint(g, now, opts = {}) {
-    const t = opts.frozen ? 1200 : now;
-    ctx.clearRect(0, 0, STAGE_W, STAGE_H);
-    paintRoom();
-    paintPortrait();
-    paintWindow(g, t);
-    paintDoor(g);
-    paintStove(t);
-    paintShelf(g);
-    paintCupboard(g);
-    paintRug();
-    paintTableLantern(g, t);
-    paintDroppedKey(g, t);
-    paintCat(g, t);
-    paintMira(g, t);
-    // Warm lamplight over everything, once the lantern burns.
-    if (g.lit) {
-      const warm = ctx.createRadialGradient(822, 380, 40, 822, 380, 620);
-      warm.addColorStop(0, 'rgba(255,200,110,0.20)');
-      warm.addColorStop(1, 'rgba(255,200,110,0)');
-      ctx.fillStyle = warm;
-      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
-    }
-    paintSpots(g, t);
-    // Dust speckles and the vignette: the painted finish.
-    ctx.fillStyle = 'rgba(255,240,200,0.5)';
-    for (const s of tex.dust) {
-      ctx.globalAlpha = s.a;
-      disc(s.x, s.y, s.r);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    const vig = ctx.createRadialGradient(640, 300, 260, 640, 300, 760);
-    vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(10,8,6,0.35)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, STAGE_W, STAGE_H);
-  }
-
-  return { paint };
+export function drawScene(ctx, state, time) {
+  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+  drawRoom(ctx);
+  drawWindow(ctx, state, time);
+  drawDoor(ctx, state);
+  drawCupboard(ctx, state);
+  drawShelf(ctx, state);
+  drawStove(ctx, state);
+  drawRug(ctx);
+  drawCat(ctx, state);
+  drawTableLantern(ctx, state, time);
+  drawDroppedKey(ctx, state, time);
+  drawMira(ctx, state);
+  drawSparkles(ctx, state, time);
+  drawWarmLight(ctx, state);
 }
